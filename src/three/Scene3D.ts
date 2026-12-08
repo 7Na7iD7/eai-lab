@@ -2,6 +2,9 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
 import type { GPUKit, Fx, Post } from './gpu'
+import { Fx3D } from './fx'
+import { buildCues, cuesBetween, type Cue } from './cues'
+import type { Sound } from './sound'
 import type { EdgeDef, Graph, Hop, RunResult, Sample } from '../engine/types'
 import { buildNode, KIND_COLOR, type Ctx, type NodeVis } from './devices'
 import { Kit, makeTag, THEMES, type Theme } from './kit'
@@ -90,6 +93,11 @@ export class Scene3D {
   private post: Post | null = null
   private fx: Fx = { ao: true, bloom: true, blur: true }
   private settle = 0
+  private fx3d: Fx3D
+  private cues: Cue[] = []
+  private sound: Sound | null = null
+  private humAcc = 0
+  private cinema = false
   private scene = new THREE.Scene()
   private camera: THREE.PerspectiveCamera
   private controls: OrbitControls
@@ -230,6 +238,7 @@ export class Scene3D {
     this.burstMesh.count = 0
     this.burstMesh.frustumCulled = false
     this.scene.add(this.burstMesh)
+    this.fx3d = new Fx3D(this.scene)
 
     canvas.addEventListener('webglcontextlost', this.onLost)
     canvas.addEventListener('webglcontextrestored', this.onRestored)
@@ -364,6 +373,7 @@ export class Scene3D {
   }
 
   private applyTier(t: Tier) {
+    this.fx3d?.setQuality(t === 2 ? 1 : t === 1 ? 0.6 : 0.3)
     this.tier = t
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, TIER_PR[t]))
     this.renderer.setSize(this.canvas.clientWidth || 800, this.canvas.clientHeight || 500, false)
@@ -551,11 +561,68 @@ export class Scene3D {
     this.result = r
     this.idx = r ? buildHopIndex(r.hops) : { sorted: [], maxDur: 0 }
     this.samples = r ? r.samples : []
+    this.cues = r ? buildCues(r) : []
+    this.fx3d.reset()
     this.follow(this.followKey)
     this.dirty = true
   }
 
+  setSound(s: Sound | null) {
+    this.sound?.silence()
+    this.sound = s
+  }
+
+  setCinema(on: boolean) {
+    this.cinema = on
+    this.controls.autoRotate = on
+    this.controls.autoRotateSpeed = 0.9
+    this.dirty = true
+  }
+
+  private emit(c: Cue) {
+    const p = this.nodeAnchor(c.node)
+    if (!p) return
+    const f = this.fx3d
+    this.sound?.cue(c.kind, p)
+    switch (c.kind) {
+      case 'deliver':
+        f.burst(p, 0x7dffd2, 5, 0.7, 2.5, 0.8)
+        break
+      case 'lost':
+        f.burst(p, 0xff4d5e, 26, 1.5, 4, 1.1)
+        f.ring(p, 0xff4d5e, 2.2, 0.8)
+        break
+      case 'dup':
+        f.burst(p, 0xffd23f, 12, 1, 2.5, 1)
+        f.ring(p, 0xffd23f, 1.8, 0.7)
+        break
+      case 'refused':
+        f.burst(p, 0xff9a3d, 12, 1.1, 3, 1)
+        break
+      case 'down':
+        f.burst(p, 0xff4d5e, 46, 2, 3.5, 1.3)
+        f.ring(p, 0xff4d5e, 5, 1.3)
+        break
+      case 'up':
+        f.burst(p, 0x2ee59d, 30, 1.4, 2.5, 1.1)
+        f.ring(p, 0x2ee59d, 4, 1.1)
+        break
+      case 'dlq':
+        f.burst(p, 0xb58cff, 20, 1.2, 2, 1.1)
+        f.ring(p, 0xb58cff, 3, 1)
+        break
+      case 'retry':
+        f.burst(p, 0x38bdf8, 6, 0.8, 1.5, 0.8)
+        break
+      default:
+        break
+    }
+  }
+
   setTime(tMs: number, playing: boolean) {
+    if (playing && tMs > this.t && tMs - this.t < 800) {
+      for (const c of cuesBetween(this.cues, this.t, tMs)) this.emit(c)
+    }
     this.t = tMs
     this.playing = playing
     this.dirty = true
@@ -648,7 +715,7 @@ export class Scene3D {
     }
   }
 
-  focusNode(id: string | null) {
+  focusNode(id: string | null, dist = 1) {
     this.focusId = id
     const n = id ? this.nodes.get(id) : null
     if (!n) {
@@ -658,7 +725,7 @@ export class Scene3D {
     this.view = 'node'
     this.followOn = false
     const l = new THREE.Vector3(n.pos.x, 1.6, n.pos.z)
-    this.startTween(l.clone().add(new THREE.Vector3(0, 5.5, 9.5)), l, 0.9)
+    this.startTween(l.clone().add(new THREE.Vector3(0, 5.5 * dist, 9.5 * dist)), l, 0.9)
   }
 
   private loop = (now: number) => {
@@ -690,7 +757,7 @@ export class Scene3D {
     }
     if (this.controls.update()) moved = true
     if (this.dirty) this.settle = this.post ? 45 : 0
-    const active = this.playing || moved || this.settle > 0
+    const active = this.playing || moved || this.settle > 0 || this.fx3d.active
     if (this.settle > 0) this.settle--
     if (!active && !this.dirty && now - this.lastRender < 400) return
     if (this.playing) this.animT += dt
@@ -845,6 +912,25 @@ export class Scene3D {
       n.vis.update(c)
     })
     if (this.reflector && this.reflector.visible === false && this.tier === 2) this.reflector.visible = true
+    this.fx3d.update(dt)
+    if (this.sound) {
+      const fw = this.camera.getWorldDirection(new THREE.Vector3())
+      this.sound.setListener(this.camera.position, fw)
+      this.humAcc += dt
+      if (this.humAcc > 0.25) {
+        this.humAcc = 0
+        const list: { id: string; pos: V3; load: number; down: boolean }[] = []
+        this.nodes.forEach((n, id) => {
+          if (n.vis.def.kind === 'source' && !this.playing) return
+          list.push({ id, pos: { x: n.pos.x, y: 1.2, z: n.pos.z }, load: this.playing ? Math.max(n.ctx.busy, Math.min(1, n.ctx.depth / 12)) : 0, down: n.ctx.down > 0 })
+        })
+        this.sound.setHum(list)
+      }
+    }
+    this.nodes.forEach((n, id) => {
+      const a = this.nodeAnchor(id)
+      this.fx3d.setSmoke(id, n.ctx.down > 0 && this.playing ? a : null)
+    })
   }
 
   dispose() {
@@ -874,6 +960,8 @@ export class Scene3D {
       this.reflector.geometry.dispose()
       this.reflector.dispose()
     }
+    this.sound?.silence()
+    this.fx3d.dispose()
     this.post?.dispose()
     this.renderer.dispose()
     if (!this.gpu) this.renderer.forceContextLoss()

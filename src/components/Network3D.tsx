@@ -3,6 +3,8 @@ import type { Graph, RunResult } from '../engine/types'
 import { Scene3D, type Quality, type ViewName } from '../three/Scene3D'
 import { sampleIndex } from '../three/math'
 import type { Fx } from '../three/gpu'
+import { Sound } from '../three/sound'
+import { buildStory, stepAt } from '../three/cues'
 import './net3d.css'
 
 interface Props {
@@ -14,6 +16,9 @@ interface Props {
   selected: string | null
   onSelect: (id: string | null) => void
   followKey: string | null
+  onSeek?: (t: number) => void
+  onPlay?: () => void
+  onPause?: () => void
 }
 
 const VIEWS: [ViewName, string][] = [
@@ -68,7 +73,7 @@ function gpuHint(): boolean {
   return typeof navigator !== 'undefined' && 'gpu' in navigator
 }
 
-export default function Network3D({ graph, result, time, playing, theme, selected, onSelect, followKey }: Props) {
+export default function Network3D({ graph, result, time, playing, theme, selected, onSelect, followKey, onSeek, onPlay, onPause }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const scene = useRef<Scene3D | null>(null)
   const fpsRef = useRef<HTMLSpanElement>(null)
@@ -83,6 +88,16 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
   const [fx, setFx] = useState<Fx>(initialFx)
 
   const [ready, setReady] = useState(0)
+  const [soundOn, setSoundOn] = useState(false)
+  const [vol, setVol] = useState(0.6)
+  const [cinema, setCinema] = useState(false)
+  const [storyOpen, setStoryOpen] = useState(true)
+  const [full, setFull] = useState(false)
+  const soundRef = useRef<Sound | null>(null)
+  const meterRef = useRef<HTMLSpanElement>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const story = useMemo(() => (result ? buildStory(result) : []), [result])
+  const step = stepAt(story, time)
   const fxRef = useRef(fx)
   fxRef.current = fx
   selectRef.current = onSelect
@@ -170,6 +185,80 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
     scene.current?.setQuality(quality)
   }, [quality, gen, ready])
 
+  useEffect(() => {
+    if (!soundOn) {
+      scene.current?.setSound(null)
+      soundRef.current?.dispose()
+      soundRef.current = null
+      return
+    }
+    const snd = new Sound()
+    snd.resume()
+    snd.setVolume(vol)
+    soundRef.current = snd
+    scene.current?.setSound(snd)
+    const iv = window.setInterval(() => {
+      if (meterRef.current) meterRef.current.style.setProperty('--lv', String(snd.level()))
+    }, 80)
+    return () => {
+      window.clearInterval(iv)
+      scene.current?.setSound(null)
+      snd.dispose()
+      soundRef.current = null
+    }
+  }, [soundOn, ready, gen])
+
+  useEffect(() => {
+    soundRef.current?.setVolume(vol)
+  }, [vol])
+
+  useEffect(() => {
+    scene.current?.setCinema(cinema)
+    if (!cinema) return
+    const st = story[step]
+    if (st && st.node) {
+      setView('node')
+      scene.current?.focusNode(st.node, 1.9)
+    } else {
+      setView('overview')
+      scene.current?.setView('overview')
+    }
+  }, [cinema, step, story, ready])
+
+  useEffect(() => {
+    const f = () => setFull(document.fullscreenElement === wrapRef.current)
+    document.addEventListener('fullscreenchange', f)
+    return () => document.removeEventListener('fullscreenchange', f)
+  }, [])
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return
+      if (e.key === 'c' || e.key === 'C') setCinema((v) => !v)
+      if (e.key === 'm' || e.key === 'M') setSoundOn((v) => !v)
+      if (e.key === 'f' || e.key === 'F') toggleFull()
+    }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [])
+
+  const toggleFull = () => {
+    const el = wrapRef.current
+    if (!el) return
+    if (document.fullscreenElement) void document.exitFullscreen()
+    else void el.requestFullscreen?.()
+  }
+
+  const startCinema = () => {
+    const on = !cinema
+    setCinema(on)
+    if (on) {
+      onSeek?.(0)
+      onPlay?.()
+    } else onPause?.()
+  }
+
   const pickView = (v: ViewName) => {
     setView(v)
     const s = scene.current
@@ -215,7 +304,7 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
   }
 
   return (
-    <div className="n3d-wrap">
+    <div className="n3d-wrap" ref={wrapRef}>
       <canvas key={`${gen}-${engine}`} ref={canvas} className="n3d-canvas" />
       <div className="n3d-bar">
         <div className="n3d-seg">
@@ -239,6 +328,23 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
         </div>
         <button className="n3d-q" onClick={cycleQuality}>
           کیفیت: {QLABEL[quality]}
+        </button>
+        <button className={`n3d-q ${cinema ? 'hot' : ''}`} onClick={startCinema} title="C">
+          {cinema ? 'توقف سینما' : 'حالت سینما'}
+        </button>
+        <div className="n3d-seg n3d-snd">
+          <button className={soundOn ? 'on' : ''} onClick={() => setSoundOn((v) => !v)} title="M">
+            صدای فضایی
+          </button>
+          {soundOn ? (
+            <>
+              <input type="range" min={0} max={1} step={0.05} value={vol} onChange={(e) => setVol(Number(e.target.value))} />
+              <span ref={meterRef} className="n3d-meter" />
+            </>
+          ) : null}
+        </div>
+        <button className="n3d-q" onClick={toggleFull} title="F">
+          {full ? 'خروج' : 'تمام‌صفحه'}
         </button>
       </div>
       {card ? (
@@ -271,7 +377,29 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
           ) : null}
         </div>
       ) : null}
-      <div className="n3d-hint">کلیک روی هر ساختمان: اطلاعات زنده · چرخش با ماوس · زوم با چرخ</div>
+      {story.length > 0 ? (
+        <div className={`n3d-story ${storyOpen ? '' : 'shut'}`}>
+          <button className="n3d-story-h" onClick={() => setStoryOpen((v) => !v)}>
+            داستان اجرا {storyOpen ? '▾' : '▸'}
+          </button>
+          {storyOpen
+            ? story.map((st, i) => (
+                <button key={i} className={`n3d-step ${st.level} ${i === step ? 'on' : ''} ${i < step ? 'done' : ''}`} onClick={() => onSeek?.(st.t)}>
+                  <i />
+                  <b>{st.title}</b>
+                  <small className="mono">{(st.t / 1000).toFixed(1)}s</small>
+                </button>
+              ))
+            : null}
+        </div>
+      ) : null}
+      {cinema && story[step] ? (
+        <div className={`n3d-cap ${story[step].level}`} key={step}>
+          <b>{story[step].title}</b>
+          <span>{story[step].text}</span>
+        </div>
+      ) : null}
+      <div className="n3d-hint">کلیک روی هر ساختمان: اطلاعات زنده · C سینما · M صدا · F تمام‌صفحه</div>
       <span ref={fpsRef} className="n3d-fps" />
     </div>
   )

@@ -251,6 +251,9 @@ export default function App() {
                   selected={sel?.type === 'node' ? sel.id : null}
                   onSelect={(id) => setSel(id ? { type: 'node', id } : null)}
                   followKey={follow}
+                  onSeek={pb.seek}
+                  onPlay={pb.play}
+                  onPause={pb.pause}
                 />
               </Suspense>
             )}
