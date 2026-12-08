@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
+import type { GPUKit, Fx, Post } from './gpu'
 import type { EdgeDef, Graph, Hop, RunResult, Sample } from '../engine/types'
 import { buildNode, KIND_COLOR, type Ctx, type NodeVis } from './devices'
 import { Kit, makeTag, THEMES, type Theme } from './kit'
@@ -85,6 +86,10 @@ void main(){
 export class Scene3D {
   private canvas: HTMLCanvasElement
   private renderer: THREE.WebGLRenderer
+  private gpu: GPUKit | null
+  private post: Post | null = null
+  private fx: Fx = { ao: true, bloom: true, blur: true }
+  private settle = 0
   private scene = new THREE.Scene()
   private camera: THREE.PerspectiveCamera
   private controls: OrbitControls
@@ -97,7 +102,7 @@ export class Scene3D {
   private nodes = new Map<string, NodeRt>()
   private edgeCurves = new Map<string, Curve>()
   private arcCache = new Map<string, Curve>()
-  private edgeMats: THREE.ShaderMaterial[] = []
+  private edgeMats: THREE.Material[] = []
   private uTime = { value: 0 }
   private floorMat: THREE.MeshBasicMaterial
   private floor: THREE.Mesh
@@ -144,12 +149,34 @@ export class Scene3D {
   private tmpCol = new THREE.Color()
   private firstGraph = true
 
-  constructor(canvas: HTMLCanvasElement, theme: 'dark' | 'light') {
+  static async create(canvas: HTMLCanvasElement, theme: 'dark' | 'light', useGPU: boolean): Promise<Scene3D> {
+    if (useGPU) {
+      const g = await import('./gpu')
+      const kit = await g.createGPU(canvas)
+      if (kit) return new Scene3D(canvas, theme, kit)
+      throw new Error('GPU_UNAVAILABLE')
+    }
+    return new Scene3D(canvas, theme, null)
+  }
+
+  get isGPU(): boolean {
+    return !!this.gpu
+  }
+
+  setFx(fx: Fx) {
+    this.fx = { ...fx }
+    this.post?.set(this.fx)
+    this.settle = 60
+    this.dirty = true
+  }
+
+  private constructor(canvas: HTMLCanvasElement, theme: 'dark' | 'light', gpu: GPUKit | null) {
+    this.gpu = gpu
     this.canvas = canvas
     this.theme = theme
     this.th = THEMES[theme]
     this.kit = new Kit(this.th)
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+    this.renderer = (gpu ? gpu.renderer : new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })) as unknown as THREE.WebGLRenderer
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, TIER_PR[2]))
     this.renderer.toneMapping = THREE.NoToneMapping
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 400)
@@ -211,6 +238,14 @@ export class Scene3D {
     canvas.addEventListener('pointermove', this.onMove)
     canvas.addEventListener('pointerleave', this.onLeave)
 
+    if (gpu) {
+      void import('./gpu').then((m) => {
+        if (this.disposed) return
+        this.post = new m.Post(gpu.renderer, this.scene, this.camera)
+        this.post.set(this.fx)
+        this.dirty = true
+      })
+    }
     this.resize()
     this.applyTier(2)
     this.raf = requestAnimationFrame(this.loop)
@@ -332,7 +367,9 @@ export class Scene3D {
     this.tier = t
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, TIER_PR[t]))
     this.renderer.setSize(this.canvas.clientWidth || 800, this.canvas.clientHeight || 500, false)
-    if (t === 2) {
+    if (this.gpu) {
+      this.floorMat.opacity = 1
+    } else if (t === 2) {
       if (!this.reflector) {
         const r = new Reflector(new THREE.PlaneGeometry(240, 160), {
           clipBias: 0.003,
@@ -443,7 +480,9 @@ export class Scene3D {
     )
     const geo = this.kit.g(new THREE.TubeGeometry(curve, 40, 0.06, 6, false))
     const color = new THREE.Color(this.th.dark ? 0x7fd7ff : 0x2a7fb8)
-    const mat = new THREE.ShaderMaterial({
+    const mat: THREE.Material = this.gpu
+      ? this.gpu.edge({ color: color.getHex(), fire: e.mode === 'fire', warn: e.loss > 0 ? Math.min(1, e.loss * 8 + 0.25) : 0, len: curve.getLength(), dark: this.th.dark })
+      : new THREE.ShaderMaterial({
       vertexShader: EDGE_VERT,
       fragmentShader: EDGE_FRAG,
       transparent: true,
@@ -650,11 +689,14 @@ export class Scene3D {
       }
     }
     if (this.controls.update()) moved = true
-    const active = this.playing || moved
+    if (this.dirty) this.settle = this.post ? 45 : 0
+    const active = this.playing || moved || this.settle > 0
+    if (this.settle > 0) this.settle--
     if (!active && !this.dirty && now - this.lastRender < 400) return
     if (this.playing) this.animT += dt
     this.update(dt)
-    this.renderer.render(this.scene, this.camera)
+    if (this.post && this.post.any) this.post.render()
+    else this.renderer.render(this.scene, this.camera)
     this.lastRender = now
     this.dirty = false
     if (active) this.measure(dt)
@@ -679,6 +721,7 @@ export class Scene3D {
 
   private update(dt: number) {
     this.uTime.value = this.animT
+    if (this.gpu) this.gpu.time.value = this.animT
     const t = this.t
     const hops = this.idx.sorted.length ? activeHops(this.idx, t, 700) : []
     const act = new Map<string, number>()
@@ -831,8 +874,9 @@ export class Scene3D {
       this.reflector.geometry.dispose()
       this.reflector.dispose()
     }
+    this.post?.dispose()
     this.renderer.dispose()
-    this.renderer.forceContextLoss()
+    if (!this.gpu) this.renderer.forceContextLoss()
   }
 }
 

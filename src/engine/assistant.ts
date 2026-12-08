@@ -1,7 +1,7 @@
 import type { Graph } from './types'
 import { SCENARIOS } from './scenarios'
 
-export type Tab = 'studio' | 'city' | 'topo' | 'prove' | 'rpc' | 'fmt'
+export type Tab = 'studio' | 'city' | 'topo' | 'prove'
 
 export type Action =
   | { type: 'scenario'; id: string }
@@ -150,12 +150,6 @@ export function understand(input: string, g: Graph): Understood {
   } else if (/مقایسه|توپولوژی|هاب|باس/.test(t) && !actions.some((a) => a.type === 'scenario')) {
     actions.push({ type: 'tab', tab: 'topo' })
     say.push('مقایسه‌ی توپولوژی‌ها باز شد.')
-  } else if (/idl|rpc|stub|استاب|مارشال/.test(t) && !actions.some((a) => a.type === 'scenario')) {
-    actions.push({ type: 'tab', tab: 'rpc' })
-    say.push('آزمایشگاه RPC و IDL باز شد.')
-  } else if (/قالب|فرمت|xml|wsdl|soap/.test(t)) {
-    actions.push({ type: 'tab', tab: 'fmt' })
-    say.push('آزمایشگاه قالب پیام باز شد.')
   } else if (/بوم|استودیو/.test(t)) {
     actions.push({ type: 'tab', tab: 'studio' })
   }

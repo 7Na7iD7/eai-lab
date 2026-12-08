@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Graph, RunResult } from '../engine/types'
 import { Scene3D, type Quality, type ViewName } from '../three/Scene3D'
 import { sampleIndex } from '../three/math'
+import type { Fx } from '../three/gpu'
 import './net3d.css'
 
 interface Props {
@@ -50,6 +51,23 @@ function webglOk(): boolean {
   }
 }
 
+const FX_LABEL: [keyof Fx, string, string][] = [
+  ['ao', 'انسداد محیطی', 'XeGTAO'],
+  ['bloom', 'درخشش', 'Bloom'],
+  ['blur', 'محوشدگی حرکتی', 'Motion Blur'],
+]
+
+function initialFx(): Fx {
+  const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('fx') : null
+  if (q === null) return { ao: true, bloom: true, blur: true }
+  const l = q.split(',')
+  return { ao: l.includes('ao'), bloom: l.includes('bloom'), blur: l.includes('blur') }
+}
+
+function gpuHint(): boolean {
+  return typeof navigator !== 'undefined' && 'gpu' in navigator
+}
+
 export default function Network3D({ graph, result, time, playing, theme, selected, onSelect, followKey }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const scene = useRef<Scene3D | null>(null)
@@ -60,58 +78,81 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
   const [quality, setQuality] = useState<Quality>('auto')
   const [err, setErr] = useState<string | null>(null)
   const [gen, setGen] = useState(0)
+  const [engine, setEngine] = useState<'gpu' | 'webgl'>(gpuHint() ? 'gpu' : 'webgl')
+  const [live, setLive] = useState<'gpu' | 'webgl' | null>(null)
+  const [fx, setFx] = useState<Fx>(initialFx)
 
+  const [ready, setReady] = useState(0)
+  const fxRef = useRef(fx)
+  fxRef.current = fx
   selectRef.current = onSelect
 
   useEffect(() => {
     const cv = canvas.current
     if (!cv || !ok) return
-    let s: Scene3D
-    try {
-      s = new Scene3D(cv, theme)
-    } catch (e) {
-      setErr(String((e as Error)?.message || e))
-      return
-    }
-    scene.current = s
-    s.onPick((id) => selectRef.current(id))
-    s.resize()
-    const ro = new ResizeObserver(() => s.resize())
-    ro.observe(cv.parentElement as HTMLElement)
-    const iv = window.setInterval(() => {
-      const st = s.getStats()
-      if (fpsRef.current) fpsRef.current.textContent = `${st.fps.toFixed(0)} FPS · ${QLABEL[st.quality as Quality] ?? st.quality}`
-    }, 600)
+    let s: Scene3D | null = null
+    let dead = false
+    let ro: ResizeObserver | null = null
+    let iv = 0
+    Scene3D.create(cv, theme, engine === 'gpu')
+      .then((sc) => {
+        if (dead) {
+          sc.dispose()
+          return
+        }
+        s = sc
+        scene.current = sc
+        setLive(sc.isGPU ? 'gpu' : 'webgl')
+        sc.setFx(fxRef.current)
+        sc.onPick((id) => selectRef.current(id))
+        sc.resize()
+        ro = new ResizeObserver(() => sc.resize())
+        ro.observe(cv.parentElement as HTMLElement)
+        iv = window.setInterval(() => {
+          const st = sc.getStats()
+          if (fpsRef.current) fpsRef.current.textContent = `${st.fps.toFixed(0)} FPS · ${QLABEL[st.quality as Quality] ?? st.quality}`
+        }, 600)
+        setReady((r) => r + 1)
+      })
+      .catch((e) => {
+        if (dead) return
+        if (engine === 'gpu') {
+          setEngine('webgl')
+          return
+        }
+        setErr(String((e as Error)?.message || e))
+      })
     return () => {
+      dead = true
       window.clearInterval(iv)
-      ro.disconnect()
-      s.dispose()
+      ro?.disconnect()
+      s?.dispose()
       scene.current = null
     }
-  }, [ok, gen])
+  }, [ok, gen, engine])
 
   useEffect(() => {
     scene.current?.setTheme(theme)
-  }, [theme, gen])
+  }, [theme, gen, ready])
 
   useEffect(() => {
     scene.current?.setGraph(graph)
-  }, [graph, gen])
+  }, [graph, gen, ready])
 
   useEffect(() => {
     scene.current?.setResult(result)
-  }, [result, graph, gen])
+  }, [result, graph, gen, ready])
 
   useEffect(() => {
     scene.current?.setTime(time, playing)
-  }, [time, playing, result, graph, gen])
+  }, [time, playing, result, graph, gen, ready])
 
   useEffect(() => {
     const s = scene.current
     if (!s) return
     s.highlight(selected ? [selected] : [])
     if (view === 'node') s.focusNode(selected)
-  }, [selected, view, gen])
+  }, [selected, view, gen, ready])
 
   useEffect(() => {
     scene.current?.follow(followKey)
@@ -119,11 +160,15 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
       setView('follow')
       scene.current?.setView('follow')
     }
-  }, [followKey, gen])
+  }, [followKey, gen, ready])
+
+  useEffect(() => {
+    scene.current?.setFx(fx)
+  }, [fx, ready])
 
   useEffect(() => {
     scene.current?.setQuality(quality)
-  }, [quality, gen])
+  }, [quality, gen, ready])
 
   const pickView = (v: ViewName) => {
     setView(v)
@@ -171,7 +216,7 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
 
   return (
     <div className="n3d-wrap">
-      <canvas ref={canvas} className="n3d-canvas" />
+      <canvas key={`${gen}-${engine}`} ref={canvas} className="n3d-canvas" />
       <div className="n3d-bar">
         <div className="n3d-seg">
           {VIEWS.map(([v, l]) => (
@@ -179,6 +224,18 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
               {l}
             </button>
           ))}
+        </div>
+        <div className="n3d-seg n3d-fx">
+          <button className={live === 'gpu' ? 'on' : ''} onClick={() => setEngine((e) => (e === 'gpu' ? 'webgl' : 'gpu'))} title="WebGPU + TSL">
+            {live === 'gpu' ? 'WebGPU' : 'WebGL'}
+          </button>
+          {live === 'gpu'
+            ? FX_LABEL.map(([k, l, en]) => (
+                <button key={k} className={fx[k] ? 'on' : ''} title={en} onClick={() => setFx((f) => ({ ...f, [k]: !f[k] }))}>
+                  {l}
+                </button>
+              ))
+            : null}
         </div>
         <button className="n3d-q" onClick={cycleQuality}>
           کیفیت: {QLABEL[quality]}

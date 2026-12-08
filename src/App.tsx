@@ -15,16 +15,12 @@ import TopoLab from './components/TopoLab'
 import Prover from './components/Prover'
 
 const Network3D = lazy(() => import('./components/Network3D'))
-const RpcLab = lazy(() => import('./components/RpcLab'))
-const FormatLab = lazy(() => import('./components/FormatLab'))
 
 const TABS: [Tab, string][] = [
   ['studio', 'استودیو'],
   ['city', 'شهر سه‌بعدی'],
   ['topo', 'مقایسه‌ی معماری'],
   ['prove', 'Chaos Prover'],
-  ['rpc', 'RPC و IDL'],
-  ['fmt', 'قالب پیام'],
 ]
 
 function initialTheme(): 'dark' | 'light' {
@@ -181,7 +177,7 @@ export default function App() {
           <div className="logo">EAI</div>
           <div>
             آزمایشگاه یکپارچه‌سازی سازمانی
-            <small>موتور پیام‌رسانی · الگوهای EIP · Chaos · RPC</small>
+            <small>موتور پیام‌رسانی · الگوهای EIP · Chaos · توپولوژی</small>
           </div>
         </div>
         <nav className="tabs">
@@ -258,18 +254,8 @@ export default function App() {
                 />
               </Suspense>
             )}
-            {tab === 'topo' && <TopoLab />}
+            {tab === 'topo' && <TopoLab theme={theme} />}
             {tab === 'prove' && <Prover graph={graph} onReplay={replay} onAdopt={adopt} trigger={proveTick} />}
-            {tab === 'rpc' && (
-              <Suspense fallback={<div className="pad">در حال بارگذاری…</div>}>
-                <RpcLab />
-              </Suspense>
-            )}
-            {tab === 'fmt' && (
-              <Suspense fallback={<div className="pad">در حال بارگذاری…</div>}>
-                <FormatLab />
-              </Suspense>
-            )}
           </div>
           {showSide && (
             <Timeline

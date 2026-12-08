@@ -1,74 +1,61 @@
-import { useEffect, useMemo, useState } from 'react'
-import { TOPO_FA, WINDOW, addCost, adapterCount, compareTopologies, linkCount, type TopoKind, type TopoParams, type TopoResult } from '../engine/topology'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { TOPO_FA, addCost, adapterCount, compareTopologies, linkCount, type TopoKind, type TopoParams, type TopoResult } from '../engine/topology'
+import { Topo3D, type TopoView } from '../three/topo3d'
 
 const COL: Record<TopoKind, string> = { p2p: '#ff7a59', hub: '#ffb020', bus: '#38e1c6' }
+const KINDS: TopoKind[] = ['p2p', 'hub', 'bus']
 const DESC: Record<TopoKind, string> = {
-  p2p: 'هر سیستم مستقیم با هر سیستم دیگر حرف می‌زند. اتصال‌ها با مربع تعداد سیستم‌ها بزرگ می‌شوند و فرستنده منتظر پاسخ می‌ماند.',
-  hub: 'همه‌ی ارتباط‌ها از یک واسط مرکزی می‌گذرد. ساده و قابل مدیریت است ولی گلوگاه و نقطه‌ی شکست یگانه است.',
-  bus: 'خوشه‌ای از واسط‌ها پیام را بین سیستم‌ها پخش می‌کند. هم اتصال‌ها خطی‌اند و هم خرابی یک واسط را بقیه می‌پوشانند.',
+  p2p: 'هر سیستم مستقیم با هر سیستم دیگر حرف می‌زند. اتصال‌ها با مربع تعداد سیستم‌ها بزرگ می‌شوند.',
+  hub: 'همه‌ی ارتباط‌ها از یک واسط مرکزی می‌گذرد. ساده است ولی گلوگاه و نقطه‌ی شکست یگانه است.',
+  bus: 'خوشه‌ای از واسط‌ها پیام را پخش می‌کند. اتصال‌ها خطی‌اند و خرابی یک واسط پوشانده می‌شود.',
 }
 
-function pos(i: number, n: number, r: number, cx: number, cy: number) {
-  const a = (i / n) * Math.PI * 2 - Math.PI / 2
-  return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r }
-}
+const LEVELS: { id: number; title: string; sub: string }[] = [
+  { id: 1, title: 'اتصال‌ها', sub: 'رشد مربعی در برابر خطی' },
+  { id: 2, title: 'اوج بار', sub: 'گلوگاه واسط' },
+  { id: 3, title: 'خرابی', sub: 'نقطه‌ی شکست یگانه' },
+  { id: 4, title: 'سیستم جدید', sub: 'هزینه‌ی افزودن' },
+  { id: 5, title: 'جمع‌بندی', sub: 'رادار و آزمون' },
+]
 
-function Diagram({ kind, n, phase, failure }: { kind: TopoKind; n: number; phase: number; failure: boolean }) {
-  const cx = 150
-  const cy = 130
-  const R = 100
-  const pts = Array.from({ length: n }, (_, i) => pos(i, n, R, cx, cy))
-  const inFail = failure && phase >= 0.4 && phase < 0.6
-  const col = COL[kind]
-  const links: { a: { x: number; y: number }; b: { x: number; y: number } }[] = []
-  if (kind === 'p2p') for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) links.push({ a: pts[i], b: pts[j] })
-  else if (kind === 'hub') for (let i = 0; i < n; i++) links.push({ a: pts[i], b: { x: cx, y: cy } })
-  const brokers = [0, 1, 2].map((i) => pos(i, 3, 52, cx, cy))
-  if (kind === 'bus') for (let i = 0; i < n; i++) links.push({ a: pts[i], b: brokers[i % 3] })
-  const t = phase * 40
+const QUIZ: { q: string; o: string[]; a: number; why: string }[] = [
+  {
+    q: 'سازمانی ۳۰ سیستم دارد و هر ماه سیستم تازه اضافه می‌شود. کدام معماری کمترین هزینه‌ی تغییر را دارد؟',
+    o: ['نقطه‌به‌نقطه', 'واسط (هاب یا باس)', 'هر دو یکسان‌اند'],
+    a: 1,
+    why: 'در نقطه‌به‌نقطه هر سیستم تازه به همه‌ی قبلی‌ها وصل می‌شود، با واسط فقط یک اتصال و یک آداپتور لازم است.',
+  },
+  {
+    q: 'شبکه‌ای که نباید با خرابی یک جزء از کار بیفتد، کدام را انتخاب می‌کند؟',
+    o: ['هاب تک‌نقطه‌ای', 'خوشه‌ی واسط (باس)', 'هیچ‌کدام'],
+    a: 1,
+    why: 'در هاب خرابی واسط کل ترافیک را قطع می‌کند، در باس بقیه‌ی واسط‌ها بار را می‌گیرند.',
+  },
+  {
+    q: 'در اوج بار کدام یک زودتر اشباع می‌شود وقتی ظرفیت واسط کم است؟',
+    o: ['هاب مرکزی', 'باس سه‌تایی', 'نقطه‌به‌نقطه'],
+    a: 0,
+    why: 'تمام پیام‌ها از یک نقطه می‌گذرند و صف همان‌جا ساخته می‌شود.',
+  },
+]
+
+function Slider({ label, v, min, max, step = 1, set, unit }: { label: string; v: number; min: number; max: number; step?: number; set: (n: number) => void; unit?: string }) {
   return (
-    <svg viewBox="0 0 300 260" style={{ width: '100%', display: 'block' }}>
-      {kind === 'bus' && <circle cx={cx} cy={cy} r={52} fill="none" stroke={col} strokeOpacity={0.35} strokeWidth={5} strokeDasharray="3 5" />}
-      {links.map((l, i) => (
-        <line key={i} x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} stroke={col} strokeOpacity={kind === 'p2p' ? 0.28 : 0.5} strokeWidth={1} />
-      ))}
-      {links.slice(0, kind === 'p2p' ? 60 : 40).map((l, i) => {
-        if (i % (kind === 'p2p' ? 3 : 1) !== 0) return null
-        const u = (t * (0.6 + (i % 5) * 0.12) + i * 0.37) % 1
-        return <circle key={`p${i}`} cx={l.a.x + (l.b.x - l.a.x) * u} cy={l.a.y + (l.b.y - l.a.y) * u} r={2.4} fill={col} />
-      })}
-      {kind === 'hub' && (
-        <g>
-          <circle cx={cx} cy={cy} r={20} fill={inFail ? '#ff4d5e' : col} opacity={0.9} />
-          <text x={cx} y={cy + 4} textAnchor="middle" fontSize={11} fontWeight={800} fill="#04121a">
-            HUB
-          </text>
-        </g>
-      )}
-      {kind === 'bus' &&
-        brokers.map((b, i) => (
-          <g key={i}>
-            <circle cx={b.x} cy={b.y} r={10} fill={inFail && i === 0 ? '#ff4d5e' : col} />
-            <text x={b.x} y={b.y + 3.5} textAnchor="middle" fontSize={9} fontWeight={800} fill="#04121a">
-              B{i + 1}
-            </text>
-          </g>
-        ))}
-      {pts.map((p, i) => (
-        <g key={i}>
-          <circle cx={p.x} cy={p.y} r={9} fill="var(--panel2)" stroke={inFail && kind === 'p2p' && i === 0 ? '#ff4d5e' : col} strokeWidth={2} />
-          <text x={p.x} y={p.y + 3.5} textAnchor="middle" fontSize={9.5} fill="var(--ink)">
-            {i + 1}
-          </text>
-        </g>
-      ))}
-      {inFail && (
-        <text x={cx} y={252} textAnchor="middle" fontSize={11} fontWeight={700} fill="#ff4d5e">
-          خرابی در جریان است
-        </text>
-      )}
-    </svg>
+    <div className="field" style={{ gridTemplateColumns: '120px 1fr 54px' }}>
+      <label>{label}</label>
+      <input type="range" min={min} max={max} step={step} value={v} onChange={(e) => set(Number(e.target.value))} />
+      <span className="mono" style={{ textAlign: 'left' }}>
+        {v}
+        {unit ?? ''}
+      </span>
+    </div>
   )
+}
+
+function best<T extends number>(vals: T[]) {
+  const lo = Math.min(...vals)
+  const hi = Math.max(...vals)
+  return (v: T) => (v === lo && lo !== hi ? 'best' : v === hi && lo !== hi ? 'worst' : '')
 }
 
 function Bars({ r }: { r: TopoResult }) {
@@ -86,7 +73,7 @@ function Bars({ r }: { r: TopoResult }) {
           </g>
         )
       })}
-      <rect x={200 * 0.4} y={0} width={200 * 0.2} height={50} fill="#ff4d5e" opacity={0.08} />
+      <rect x={80} y={0} width={40} height={50} fill="#ff4d5e" opacity={0.08} />
     </svg>
   )
 }
@@ -98,15 +85,13 @@ function LinksChart({ n }: { n: number }) {
     Array.from({ length: maxN - 1 }, (_, i) => i + 2)
       .map((x, i) => `${i ? 'L' : 'M'}${((x - 2) / (maxN - 2)) * 280 + 10} ${150 - (linkCount(k, x) / mx) * 130}`)
       .join(' ')
+  const cx = ((Math.min(n, maxN) - 2) / (maxN - 2)) * 280 + 10
   return (
-    <svg viewBox="0 0 300 165" style={{ width: '100%', maxHeight: 230 }}>
+    <svg viewBox="0 0 300 165" style={{ width: '100%', maxHeight: 190 }}>
       <path d={pts('p2p')} fill="none" stroke={COL.p2p} strokeWidth={2.4} />
       <path d={pts('hub')} fill="none" stroke={COL.hub} strokeWidth={2.4} />
       <line x1={10} x2={290} y1={150} y2={150} stroke="var(--line)" />
-      <line x1={((n - 2) / (maxN - 2)) * 280 + 10} x2={((n - 2) / (maxN - 2)) * 280 + 10} y1={10} y2={150} stroke="var(--accent)" strokeDasharray="3 3" />
-      <text x={290} y={162} textAnchor="end" fontSize={10} fill="var(--mute)">
-        تعداد سیستم‌ها
-      </text>
+      <line x1={cx} x2={cx} y1={10} y2={150} stroke="var(--accent)" strokeDasharray="3 3" />
       <text x={12} y={16} fontSize={10} fill={COL.p2p}>
         n(n−1)/2 = {linkCount('p2p', n)}
       </text>
@@ -117,156 +102,323 @@ function LinksChart({ n }: { n: number }) {
   )
 }
 
-function Slider({ label, v, min, max, step = 1, set, unit }: { label: string; v: number; min: number; max: number; step?: number; set: (n: number) => void; unit?: string }) {
+function Radar({ res }: { res: TopoResult[] }) {
+  const axes = ['مقیاس‌پذیری', 'تأخیر', 'تاب‌آوری', 'سهولت تغییر', 'سادگی اتصال']
+  const lo = (f: (r: TopoResult) => number) => {
+    const m = Math.min(...res.map(f))
+    return (r: TopoResult) => (f(r) <= 0 ? 1 : Math.min(1, m / f(r)))
+  }
+  const sc = lo((r) => r.links)
+  const lat = lo((r) => r.p95)
+  const chg = lo((r) => r.addCost)
+  const ad = lo((r) => r.adapters)
+  const val = (r: TopoResult) => [sc(r), lat(r), 1 - r.failed / Math.max(1, r.failed + r.completed), chg(r), ad(r)]
+  const cx = 150
+  const cy = 120
+  const Rr = 88
+  const pt = (i: number, v: number) => {
+    const a = (i / axes.length) * Math.PI * 2 - Math.PI / 2
+    return [cx + Math.cos(a) * Rr * v, cy + Math.sin(a) * Rr * v]
+  }
   return (
-    <div className="field" style={{ gridTemplateColumns: '120px 1fr 54px' }}>
-      <label>{label}</label>
-      <input type="range" min={min} max={max} step={step} value={v} onChange={(e) => set(Number(e.target.value))} />
-      <span className="mono" style={{ textAlign: 'left' }}>
-        {v}
-        {unit ?? ''}
-      </span>
-    </div>
+    <svg viewBox="0 0 300 250" style={{ width: '100%', maxHeight: 290 }}>
+      {[0.25, 0.5, 0.75, 1].map((g) => (
+        <polygon key={g} points={axes.map((_, i) => pt(i, g).join(',')).join(' ')} fill="none" stroke="var(--line)" />
+      ))}
+      {axes.map((a, i) => {
+        const [x, y] = pt(i, 1.16)
+        return (
+          <text key={a} x={x} y={y + 3} textAnchor="middle" fontSize={10} fill="var(--mute)">
+            {a}
+          </text>
+        )
+      })}
+      {res.map((r) => (
+        <polygon key={r.kind} points={val(r).map((v, i) => pt(i, Math.max(0.04, v)).join(',')).join(' ')} fill={COL[r.kind]} fillOpacity={0.16} stroke={COL[r.kind]} strokeWidth={2} />
+      ))}
+    </svg>
   )
 }
 
-function best<T extends number>(vals: T[], low = true) {
-  const m = low ? Math.min(...vals) : Math.max(...vals)
-  return (v: T) => (v === m ? 'best' : v === (low ? Math.max(...vals) : Math.min(...vals)) ? 'worst' : '')
-}
+export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }) {
+  const [level, setLevel] = useState(1)
+  const [p, setP] = useState<TopoParams>({ n: 6, rate: 80, svc: 25, hubSvc: 5, hubC: 2, failure: true, seed: 1 })
+  const [fresh, setFresh] = useState(0)
+  const [failT, setFailT] = useState(0.3)
+  const [auto, setAuto] = useState(true)
+  const [focus, setFocus] = useState<TopoKind | null>(null)
+  const [ans, setAns] = useState<Record<number, number>>({})
+  const cv = useRef<HTMLCanvasElement>(null)
+  const scene = useRef<Topo3D | null>(null)
 
-export default function TopoLab() {
-  const [p, setP] = useState<TopoParams>({ n: 8, rate: 80, svc: 25, hubSvc: 5, hubC: 2, failure: true, seed: 1 })
-  const [phase, setPhase] = useState(0)
+  const eff = { ...p, n: p.n + fresh }
+  const res = useMemo(() => compareTopologies(eff), [p, fresh])
+  const set = (patch: Partial<TopoParams>) => setP((o) => ({ ...o, ...patch }))
+
   useEffect(() => {
+    if (level !== 3 || !auto) return
     let raf = 0
     const t0 = performance.now()
     const tick = (now: number) => {
-      setPhase((((now - t0) / 1000) % (WINDOW / 1000 + 2)) / (WINDOW / 1000 + 2))
+      setFailT(((now - t0) / 9000) % 1)
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [])
-  const res = useMemo(() => compareTopologies(p), [p])
-  const set = (patch: Partial<TopoParams>) => setP((o) => ({ ...o, ...patch }))
-  const kinds: TopoKind[] = ['p2p', 'hub', 'bus']
+  }, [level, auto])
+
+  const util = useMemo<Record<TopoKind, number>>(
+    () => ({
+      p2p: (eff.rate / eff.n) * (eff.svc / 1000) / 2,
+      hub: (eff.rate * eff.hubSvc) / 1000 / eff.hubC,
+      bus: (eff.rate * eff.hubSvc) / 1000 / (eff.hubC * 3),
+    }),
+    [p, fresh],
+  )
+
+  useEffect(() => {
+    const c = cv.current
+    if (!c) return
+    const s = new Topo3D(c, theme)
+    scene.current = s
+    const ro = new ResizeObserver(() => s.resize())
+    ro.observe(c)
+    return () => {
+      ro.disconnect()
+      s.dispose()
+      scene.current = null
+    }
+  }, [theme])
+
+  useEffect(() => {
+    const v: TopoView = {
+      n: eff.n,
+      fresh,
+      rate: eff.rate,
+      heat: level === 2 ? util : { p2p: 0, hub: 0, bus: 0 },
+      failT: level === 3 ? failT : null,
+      focus,
+    }
+    scene.current?.set(v)
+  }, [p, fresh, level, failT, util, focus, theme])
+
+  useEffect(() => {
+    if (level !== 4) setFresh(0)
+  }, [level])
+
   const bP95 = best(res.map((r) => Math.round(r.p95)))
   const bFail = best(res.map((r) => r.failed))
   const bBlock = best(res.map((r) => Math.round(r.blockedAvg)))
   const bLinks = best(res.map((r) => r.links))
   const bAdd = best(res.map((r) => r.addCost))
   const bAd = best(res.map((r) => r.adapters))
+  const score = Object.keys(ans).filter((i) => ans[Number(i)] === QUIZ[Number(i)].a).length
 
   return (
-    <div className="lab">
-      <div className="cards" style={{ gridTemplateColumns: '340px 1fr' }}>
-        <div className="card">
-          <h3>پارامترهای بار و خرابی</h3>
-          <Slider label="تعداد سیستم‌ها" v={p.n} min={3} max={20} set={(n) => set({ n })} />
-          <Slider label="بار کل" v={p.rate} min={10} max={900} step={10} set={(rate) => set({ rate })} unit="/s" />
-          <Slider label="زمان سرویس هر سیستم" v={p.svc} min={2} max={80} set={(svc) => set({ svc })} unit="ms" />
-          <Slider label="زمان سرویس واسط" v={p.hubSvc} min={1} max={20} set={(hubSvc) => set({ hubSvc })} unit="ms" />
-          <Slider label="باجه‌های واسط" v={p.hubC} min={1} max={4} set={(hubC) => set({ hubC })} />
-          <Slider label="seed" v={p.seed} min={1} max={30} set={(seed) => set({ seed })} />
-          <div className="field">
-            <label>خرابی در ۴۰٪ تا ۶۰٪ زمان</label>
-            <button className={`sw ${p.failure ? 'on' : ''}`} onClick={() => set({ failure: !p.failure })} />
-          </div>
-          <div style={{ color: 'var(--mute)', fontSize: 12, marginTop: 6 }}>
-            خرابی: در نقطه‌به‌نقطه سیستم ۱، در هاب خود هاب، و در باس یکی از سه واسط از کار می‌افتد.
-          </div>
-        </div>
-        <div className="card">
-          <h3>رشد تعداد اتصال‌ها</h3>
-          <LinksChart n={p.n} />
-          <div style={{ color: 'var(--mute)', fontSize: 12 }}>
-            با {p.n} سیستم: نقطه‌به‌نقطه <b className="mono">{linkCount('p2p', p.n)}</b> اتصال و <b className="mono">{adapterCount('p2p', p.n)}</b> آداپتور می‌خواهد، ولی با واسط فقط <b className="mono">{p.n}</b>. افزودن سیستم شماره‌ی {p.n + 1}: {addCost('p2p', p.n)} تغییر در برابر ۱ تغییر.
-          </div>
-        </div>
-      </div>
-
-      <div className="cards" style={{ marginTop: 12 }}>
-        {kinds.map((k, i) => (
-          <div key={k} className="card" style={{ borderTop: `3px solid ${COL[k]}` }}>
-            <h3 style={{ color: COL[k] }}>{TOPO_FA[k]}</h3>
-            <Diagram kind={k} n={p.n} phase={phase} failure={p.failure} />
-            <div style={{ color: 'var(--mute)', fontSize: 12, minHeight: 56 }}>{DESC[k]}</div>
-            <div style={{ fontSize: 11, color: 'var(--mute)', marginTop: 6 }}>تکمیل‌شده در هر ۵۰۰ms (قرمز: ناموفق)</div>
-            <Bars r={res[i]} />
-          </div>
+    <div className="lab topo3">
+      <div className="lv-bar">
+        {LEVELS.map((l) => (
+          <button key={l.id} className={`lv ${level === l.id ? 'on' : ''} ${level > l.id ? 'done' : ''}`} onClick={() => setLevel(l.id)}>
+            <i>{l.id}</i>
+            <b>{l.title}</b>
+            <span>{l.sub}</span>
+          </button>
         ))}
       </div>
 
-      <div className="card" style={{ marginTop: 12 }}>
-        <table className="tbl">
-          <thead>
-            <tr>
-              <th>معیار</th>
-              {kinds.map((k) => (
-                <th key={k} style={{ color: COL[k] }}>
-                  {TOPO_FA[k]}
-                </th>
+      <div className="topo-main">
+        <div className="topo-stage">
+          <canvas ref={cv} className="topo-canvas" />
+          <div className="topo-titles">
+            {KINDS.map((k) => (
+              <button key={k} className={focus === k ? 'on' : ''} style={{ color: COL[k], borderColor: focus === k ? COL[k] : 'transparent' }} onClick={() => setFocus(focus === k ? null : k)}>
+                {TOPO_FA[k]}
+                <small>{DESC[k]}</small>
+              </button>
+            ))}
+          </div>
+          <div className="topo-hud">
+            {KINDS.map((k, i) => (
+              <div key={k} style={{ color: COL[k] }}>
+                <b className="mono">{level === 2 ? `${Math.round(Math.min(1, util[k]) * 100)}٪` : level === 3 ? res[i].failed : level === 4 ? (k === 'p2p' ? p.n : 1) : res[i].links}</b>
+                <span>{level === 2 ? 'بار واسط' : level === 3 ? 'پیام ناموفق' : level === 4 ? 'تغییر لازم' : 'اتصال'}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="topo-side">
+          {level === 1 && (
+            <div className="card">
+              <h3>سطح ۱ · چرا اتصال‌ها منفجر می‌شوند؟</h3>
+              <Slider label="تعداد سیستم‌ها" v={p.n} min={3} max={14} set={(n) => set({ n })} />
+              <LinksChart n={p.n} />
+              <div className="note">
+                با {p.n} سیستم: نقطه‌به‌نقطه <b className="mono">{linkCount('p2p', p.n)}</b> اتصال و <b className="mono">{adapterCount('p2p', p.n)}</b> آداپتور می‌خواهد، ولی واسط فقط <b className="mono">{p.n}</b> اتصال.
+              </div>
+            </div>
+          )}
+          {level === 2 && (
+            <div className="card">
+              <h3>سطح ۲ · اوج بار و گلوگاه</h3>
+              <Slider label="بار کل" v={p.rate} min={10} max={900} step={10} set={(rate) => set({ rate })} unit="/s" />
+              <Slider label="زمان سرویس واسط" v={p.hubSvc} min={1} max={20} set={(hubSvc) => set({ hubSvc })} unit="ms" />
+              <Slider label="باجه‌های واسط" v={p.hubC} min={1} max={4} set={(hubC) => set({ hubC })} />
+              {KINDS.map((k, i) => (
+                <div key={k} className="ubar">
+                  <span style={{ color: COL[k] }}>{TOPO_FA[k]}</span>
+                  <div>
+                    <i style={{ width: `${Math.min(100, util[k] * 100)}%`, background: util[k] >= 1 ? '#ff4d5e' : COL[k] }} />
+                  </div>
+                  <em className="mono">p95 {Math.round(res[i].p95)}ms</em>
+                </div>
               ))}
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>تعداد اتصال</td>
-              {res.map((r) => (
-                <td key={r.kind} className={`num ${bLinks(r.links)}`}>{r.links}</td>
+              <div className="note">رنگ واسط‌ها با فشار بار از رنگ خودشان به قرمز می‌رود. بار را بالا ببر تا هاب تک‌نقطه‌ای اول سرخ شود.</div>
+            </div>
+          )}
+          {level === 3 && (
+            <div className="card">
+              <h3>سطح ۳ · وقتی یک نقطه می‌میرد</h3>
+              <div className="field" style={{ gridTemplateColumns: '120px 1fr 54px' }}>
+                <label>زمان</label>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={failT}
+                  onChange={(e) => {
+                    setAuto(false)
+                    setFailT(Number(e.target.value))
+                  }}
+                />
+                <button className={`sw ${auto ? 'on' : ''}`} onClick={() => setAuto(!auto)} />
+              </div>
+              {KINDS.map((k, i) => (
+                <div key={k}>
+                  <div style={{ color: COL[k], fontSize: 12, fontWeight: 700 }}>{TOPO_FA[k]}</div>
+                  <Bars r={res[i]} />
+                </div>
               ))}
-            </tr>
-            <tr>
-              <td>آداپتور / مبدل لازم</td>
-              {res.map((r) => (
-                <td key={r.kind} className={`num ${bAd(r.adapters)}`}>{r.adapters}</td>
+              <div className="note">ناحیه‌ی قرمز کم‌رنگ ۴۰٪ تا ۶۰٪ زمان است. نقطه‌به‌نقطه سیستم ۱، هاب خود واسط و باس یکی از سه واسط را از دست می‌دهد.</div>
+            </div>
+          )}
+          {level === 4 && (
+            <div className="card">
+              <h3>سطح ۴ · افزودن سیستم شماره‌ی {p.n + fresh + 1}</h3>
+              <div style={{ display: 'flex', gap: 8, margin: '6px 0' }}>
+                <button className="btn" disabled={fresh >= 4} onClick={() => setFresh(fresh + 1)}>
+                  + سیستم جدید
+                </button>
+                <button className="btn ghost" onClick={() => setFresh(0)}>
+                  بازنشانی
+                </button>
+              </div>
+              {KINDS.map((k) => (
+                <div key={k} className="ubar">
+                  <span style={{ color: COL[k] }}>{TOPO_FA[k]}</span>
+                  <div>
+                    <i style={{ width: `${Math.min(100, (addCost(k, p.n + fresh) / (p.n + fresh)) * 100)}%`, background: COL[k] }} />
+                  </div>
+                  <em className="mono">{addCost(k, p.n + fresh)} تغییر</em>
+                </div>
               ))}
-            </tr>
-            <tr>
-              <td>تغییر لازم برای افزودن یک سیستم</td>
-              {res.map((r) => (
-                <td key={r.kind} className={`num ${bAdd(r.addCost)}`}>{r.addCost}</td>
-              ))}
-            </tr>
-            <tr>
-              <td>تأخیر میانه / p95 (ms)</td>
-              {res.map((r) => (
-                <td key={r.kind} className={`num ${bP95(Math.round(r.p95))}`}>
-                  {Math.round(r.p50)} / {Math.round(r.p95)}
-                </td>
-              ))}
-            </tr>
-            <tr>
-              <td>میانگین انتظار فرستنده (ms)</td>
-              {res.map((r) => (
-                <td key={r.kind} className={`num ${bBlock(Math.round(r.blockedAvg))}`}>{Math.round(r.blockedAvg)}</td>
-              ))}
-            </tr>
-            <tr>
-              <td>پیام ناموفق هنگام خرابی</td>
-              {res.map((r) => (
-                <td key={r.kind} className={`num ${bFail(r.failed)}`}>{r.failed}</td>
-              ))}
-            </tr>
-            <tr>
-              <td>سهم ترافیک وابسته به یک نقطه</td>
-              {res.map((r) => (
-                <td key={r.kind} className="num">{Math.round(r.spof * 100)}٪</td>
-              ))}
-            </tr>
-            <tr>
-              <td>بیشترین صف انتظار (ms)</td>
-              {res.map((r) => (
-                <td key={r.kind} className="num">{Math.round(r.maxBacklog)}</td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
-        <div style={{ color: 'var(--mute)', fontSize: 12, marginTop: 8 }}>
-          مدل ساده‌شده: پیام‌ها بین جفت‌های تصادفی سیستم رد و بدل می‌شوند. در نقطه‌به‌نقطه فرستنده همگام منتظر می‌ماند؛ در هاب و باس فرستنده فقط تا تأیید واسط منتظر می‌ماند و واسط پیام را تا برگشت گیرنده نگه می‌دارد. بار را بالا ببر تا هاب تک‌باجه‌ای اشباع شود.
+              <div className="note">خطوط سفید اتصال‌های تازه‌اند. در نقطه‌به‌نقطه سیستم جدید باید با همه‌ی {p.n + fresh} سیستم قبلی هماهنگ شود، در واسط فقط یک آداپتور به واسط.</div>
+            </div>
+          )}
+          {level === 5 && (
+            <div className="card">
+              <h3>سطح ۵ · جمع‌بندی</h3>
+              <Radar res={res} />
+              <div className="legend">
+                {KINDS.map((k) => (
+                  <span key={k} style={{ marginInlineEnd: 10 }}>
+                    <i style={{ background: COL[k] }} />
+                    {TOPO_FA[k]}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
+
+      {level === 5 && (
+        <div className="cards" style={{ gridTemplateColumns: '1.3fr 1fr', marginTop: 12 }}>
+          <div className="card">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>معیار</th>
+                  {KINDS.map((k) => (
+                    <th key={k} style={{ color: COL[k] }}>
+                      {TOPO_FA[k]}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>تعداد اتصال</td>
+                  {res.map((r) => (
+                    <td key={r.kind} className={`num ${bLinks(r.links)}`}>{r.links}</td>
+                  ))}
+                </tr>
+                <tr>
+                  <td>آداپتور لازم</td>
+                  {res.map((r) => (
+                    <td key={r.kind} className={`num ${bAd(r.adapters)}`}>{r.adapters}</td>
+                  ))}
+                </tr>
+                <tr>
+                  <td>تغییر برای افزودن یک سیستم</td>
+                  {res.map((r) => (
+                    <td key={r.kind} className={`num ${bAdd(r.addCost)}`}>{r.addCost}</td>
+                  ))}
+                </tr>
+                <tr>
+                  <td>تأخیر میانه / p95 (ms)</td>
+                  {res.map((r) => (
+                    <td key={r.kind} className={`num ${bP95(Math.round(r.p95))}`}>
+                      {Math.round(r.p50)} / {Math.round(r.p95)}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td>انتظار فرستنده (ms)</td>
+                  {res.map((r) => (
+                    <td key={r.kind} className={`num ${bBlock(Math.round(r.blockedAvg))}`}>{Math.round(r.blockedAvg)}</td>
+                  ))}
+                </tr>
+                <tr>
+                  <td>پیام ناموفق هنگام خرابی</td>
+                  {res.map((r) => (
+                    <td key={r.kind} className={`num ${bFail(r.failed)}`}>{r.failed}</td>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="card">
+            <h3>آزمون انتخاب معماری ({score}/{QUIZ.length})</h3>
+            {QUIZ.map((q, qi) => (
+              <div key={qi} className="quiz">
+                <div>{q.q}</div>
+                {q.o.map((o, oi) => {
+                  const picked = ans[qi] === oi
+                  const done = ans[qi] !== undefined
+                  return (
+                    <button key={oi} className={`opt ${done && oi === q.a ? 'right' : picked ? 'wrong' : ''}`} disabled={done} onClick={() => setAns({ ...ans, [qi]: oi })}>
+                      {o}
+                    </button>
+                  )
+                })}
+                {ans[qi] !== undefined && <div className="note">{q.why}</div>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
