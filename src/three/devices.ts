@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import type { Kind, NodeDef } from '../engine/types'
 import { Badge, Kit, makeLabel } from './kit'
-import { clamp, levelFromDepth, seededOrder, stackSlot } from './math'
+import { clamp, levelFromDepth, stackSlot } from './math'
+import { corrugatedTex, facadeTex, palette, panelTex, type Palette } from './materials'
 
 export const KIND_COLOR: Record<Kind, number> = {
   source: 0x38e1c6,
@@ -45,6 +46,7 @@ export interface Ctx {
   t: number
   dt: number
   mark: number
+  night: number
 }
 
 export interface NodeVis {
@@ -71,76 +73,89 @@ function num(v: unknown, dflt: number): number {
   return typeof v === 'number' && isFinite(v) ? v : dflt
 }
 
-function gear(kit: Kit, r: number, teeth: number, color: number, thick: number): THREE.Group {
-  const g = new THREE.Group()
-  const mat = kit.m(color, { metal: 0.6, rough: 0.35 })
-  const body = new THREE.Mesh(kit.g(new THREE.CylinderGeometry(r, r, thick, 28)), mat)
-  g.add(body)
-  const tg = kit.g(new THREE.BoxGeometry(r * 0.38, thick, r * 0.3))
-  for (let i = 0; i < teeth; i++) {
-    const a = (i / teeth) * Math.PI * 2
-    const t = new THREE.Mesh(tg, mat)
-    t.position.set(Math.cos(a) * (r + r * 0.12), 0, Math.sin(a) * (r + r * 0.12))
-    t.rotation.y = -a
-    g.add(t)
-  }
-  const hole = new THREE.Mesh(kit.g(new THREE.CylinderGeometry(r * 0.3, r * 0.3, thick * 1.2, 14)), kit.m(kit.th.bodyDark))
-  g.add(hole)
-  return g
+function hash(s: string): number {
+  let h = 7
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
+  return h
 }
 
 export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
   const th = kit.th
   const accent = KIND_COLOR[def.kind]
   const group = new THREE.Group()
+  const seed = hash(def.id) % 1000
+  const P: Palette = palette(kit)
   const bodies: Body[] = []
-  const body = (color: number, o: Parameters<Kit['m']>[1] = {}) => {
-    const mat = kit.m(color, o)
-    bodies.push({ mat, base: new THREE.Color(color) })
-    return mat
+  const lights: { mat: THREE.MeshStandardMaterial; k: number }[] = []
+  const tint = (m: THREE.MeshStandardMaterial) => {
+    bodies.push({ mat: m, base: m.color.clone() })
+    return m
   }
-  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, parent: THREE.Object3D = group) => {
+  const glowMat = (color: number, k = 1) => {
+    const m = kit.m(0x222222, { emissive: color, ei: 1, rough: 0.4, metal: 0.1 })
+    lights.push({ mat: m, k })
+    return m
+  }
+  const add = <T extends THREE.BufferGeometry>(geo: T, mat: THREE.Material | THREE.Material[], x = 0, y = 0, z = 0, parent: THREE.Object3D = group) => {
     const m = new THREE.Mesh(kit.g(geo), mat)
     m.position.set(x, y, z)
+    const solid = !Array.isArray(mat) && !(mat as THREE.Material).transparent && !(mat instanceof THREE.MeshBasicMaterial)
+    m.castShadow = solid
+    m.receiveShadow = true
     parent.add(m)
     return m
   }
+  const box = (w: number, h: number, d: number, mat: THREE.Material | THREE.Material[], x = 0, y = 0, z = 0, parent?: THREE.Object3D) => add(new THREE.BoxGeometry(w, h, d), mat, x, y + h / 2, z, parent)
+  const cyl = (rt: number, rb: number, h: number, mat: THREE.Material, x = 0, y = 0, z = 0, seg = 24, parent?: THREE.Object3D) => add(new THREE.CylinderGeometry(rt, rb, h, seg), mat, x, y + h / 2, z, parent)
 
   const rect = def.kind === 'queue'
-  const plinthMat = kit.m(th.bodyDark, { metal: 0.4, rough: 0.7 })
-  if (rect) add(new THREE.BoxGeometry(4.2, 0.16, 4.2), plinthMat, 0, 0.08, 0.1)
-  else add(new THREE.CylinderGeometry(2.0, 2.12, 0.16, 40), plinthMat, 0, 0.08, 0)
+  const padMat = tint(P.concreteDark.clone())
+  kit.list.push(padMat)
+  if (rect) box(4.4, 0.16, 4.4, padMat, 0, 0, 0.1)
+  else cyl(2.1, 2.2, 0.16, padMat, 0, 0, 0, 48)
   const ringMat = kit.b(accent, 0.9)
-  const ring = add(new THREE.TorusGeometry(rect ? 2.05 : 1.88, 0.045, 8, rect ? 4 : 64), ringMat, 0, 0.17, 0)
+  const ring = add(new THREE.TorusGeometry(rect ? 2.15 : 1.98, 0.04, 8, rect ? 4 : 72), ringMat, 0, 0.18, 0)
   ring.rotation.x = Math.PI / 2
-  if (rect) {
-    ring.rotation.z = Math.PI / 4
-    ring.scale.set(1.0, 1.0, 1.0)
-  }
+  if (rect) ring.rotation.z = Math.PI / 4
 
   let top = 3.2
   let anim: (c: Ctx) => void = () => {}
   let badge: Badge | null = null
+  const cl = (m: THREE.MeshStandardMaterial) => {
+    const c = m.clone()
+    kit.list.push(c)
+    return c
+  }
 
   if (def.kind === 'source') {
-    top = 3.4
-    add(new THREE.CylinderGeometry(1.35, 1.45, 0.8, 32), body(th.body), 0, 0.56, 0)
-    const glass = kit.m(accent, { opacity: 0.28, rough: 0.08, metal: 0.1, emissive: accent, ei: 0.15 })
-    add(new THREE.SphereGeometry(1.3, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), glass, 0, 0.96, 0)
-    const core = kit.b(accent, 0.95, true)
-    const coreM = add(new THREE.SphereGeometry(0.42, 20, 16), core, 0, 1.45, 0)
-    add(new THREE.CylinderGeometry(0.05, 0.07, 1.5, 8), body(th.body, { metal: 0.7 }), 0, 2.55, 0)
-    const tip = add(new THREE.SphereGeometry(0.13, 12, 10), kit.b(accent), 0, 3.35, 0)
+    top = 4.4
+    const lobby = tint(cl(P.concrete))
+    box(2.8, 1.1, 2.8, lobby, 0, 0.16, 0)
+    box(3.0, 0.1, 3.0, P.steelDark, 0, 1.26, 0)
+    const fac = facadeTex(kit, 6, 2, seed, '#4a7088')
+    const fm = new THREE.MeshStandardMaterial({ map: fac.map, emissiveMap: fac.glow, emissive: 0xffffff, emissiveIntensity: 0.1, roughness: 0.3, metalness: 0.3 })
+    kit.list.push(fm)
+    lights.push({ mat: fm, k: 0.8 })
+    box(2.4, 0.01, 0.01, fm, 0, 0, 0)
+    add(new THREE.PlaneGeometry(2.6, 0.8), fm, 0, 0.7, 1.42)
+    const shaft = cyl(0.34, 0.5, 2.4, tint(cl(P.white)), 0, 1.36, 0, 24)
+    void shaft
+    const podGlass = kit.m(0xa9d6e6, { opacity: 0.35, rough: 0.05, metal: 0.2 })
+    add(new THREE.SphereGeometry(0.9, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), podGlass, 0, 2.8, 0)
+    cyl(0.95, 0.95, 0.14, P.steelDark, 0, 2.7, 0, 32)
+    const coreMat = kit.b(accent, 0.95, true)
+    const coreM = add(new THREE.SphereGeometry(0.32, 20, 16), coreMat, 0, 3.15, 0)
+    cyl(0.04, 0.06, 1.3, P.steel, 0, 3.55, 0, 8)
+    const tipMat = glowMat(0xff3b3b, 1.4)
+    const tip = add(new THREE.SphereGeometry(0.11, 12, 10), tipMat, 0, 4.85, 0)
     const rings: THREE.Mesh[] = []
     for (let i = 0; i < 3; i++) {
-      const rm = kit.b(accent, 0.5, true)
-      const r = add(new THREE.TorusGeometry(0.6, 0.025, 6, 40), rm, 0, 3.35, 0)
+      const r = add(new THREE.TorusGeometry(0.6, 0.022, 6, 40), kit.b(accent, 0.5, true), 0, 4.8, 0)
       r.rotation.x = Math.PI / 2
       rings.push(r)
     }
     anim = (c) => {
-      const s = 1 + c.act * 0.5 + Math.sin(c.t * 4) * 0.08
-      coreM.scale.setScalar(s)
+      coreM.scale.setScalar(1 + c.act * 0.5 + Math.sin(c.t * 4) * 0.08)
       tip.scale.setScalar(1 + c.act * 1.2)
       rings.forEach((r, i) => {
         const p = (c.t * (0.5 + c.act) + i / 3) % 1
@@ -149,120 +164,150 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
       })
     }
   } else if (def.kind === 'system') {
-    top = 4.0
-    add(new THREE.BoxGeometry(2.3, 3.6, 1.7), body(th.body, { metal: 0.45, rough: 0.4 }), 0, 1.98, 0)
-    add(new THREE.BoxGeometry(2.5, 0.16, 1.9), kit.m(th.bodyDark), 0, 3.86, 0)
-    add(new THREE.BoxGeometry(0.7, 0.5, 0.7), kit.m(th.bodyDark), -0.5, 4.2, 0)
-    const winGeo = kit.g(new THREE.PlaneGeometry(0.3, 0.24))
-    const wmat = new THREE.MeshBasicMaterial({ color: 0xffffff })
-    kit.list.push(wmat)
-    const rows = 8
-    const colsF = 5
-    const colsS = 3
-    const n = rows * (colsF + colsS)
-    const win = new THREE.InstancedMesh(winGeo, wmat, n)
-    const d = new THREE.Object3D()
-    let k = 0
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < colsF; c++) {
-        d.position.set(-0.9 + c * 0.45, 0.65 + r * 0.42, 0.86)
-        d.rotation.set(0, 0, 0)
-        d.updateMatrix()
-        win.setMatrixAt(k++, d.matrix)
-      }
+    top = 5.4
+    const fF = facadeTex(kit, 5, 8, seed, '#456a86')
+    const fS = facadeTex(kit, 3, 8, seed + 7, '#456a86')
+    const mk = (f: { map: THREE.CanvasTexture; glow: THREE.CanvasTexture }) => {
+      const m = new THREE.MeshStandardMaterial({ map: f.map, emissiveMap: f.glow, emissive: 0xffffff, emissiveIntensity: 0.1, roughness: 0.28, metalness: 0.35 })
+      kit.list.push(m)
+      tint(m)
+      lights.push({ mat: m, k: 1 })
+      return m
     }
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < colsS; c++) {
-        d.position.set(1.16, 0.65 + r * 0.42, -0.5 + c * 0.5)
-        d.rotation.set(0, Math.PI / 2, 0)
-        d.updateMatrix()
-        win.setMatrixAt(k++, d.matrix)
-      }
-    }
-    group.add(win)
-    const order = seededOrder(n, 7 + def.id.length * 13)
-    const off = new THREE.Color(th.winOff)
-    const on = new THREE.Color(th.winOn)
-    const red = new THREE.Color(0xff3b4d)
-    const dim = new THREE.Color(0x5a1018)
-    for (let i = 0; i < n; i++) win.setColorAt(i, off)
-    let sig = ''
+    const mF = mk(fF)
+    const mS = mk(fS)
+    const roofM = cl(P.roof)
+    box(2.4, 4.0, 1.8, [mS, mS, roofM, roofM, mF, mF], 0, 0.9, 0)
+    box(3.3, 0.9, 2.5, tint(cl(P.concrete)), 0, 0.16, 0)
+    const glassM = P.glass.clone()
+    kit.list.push(glassM)
+    box(2.0, 0.62, 0.06, glassM, 0, 0.2, 1.27)
+    box(2.4, 0.08, 0.7, P.steelDark, 0, 0.9, 1.45)
+    cyl(0.025, 0.025, 0.7, P.steel, -1.0, 0.2, 1.7, 8)
+    cyl(0.025, 0.025, 0.7, P.steel, 1.0, 0.2, 1.7, 8)
+    box(2.6, 0.12, 2.0, P.steelDark, 0, 4.9, 0)
+    box(0.8, 0.5, 0.7, P.concrete, -0.7, 5.02, 0.2)
+    box(0.6, 0.4, 0.6, P.steel, 0.6, 5.02, -0.4)
+    cyl(0.28, 0.28, 0.1, P.steelDark, 0.6, 5.42, -0.4, 16)
+    const fan = add(new THREE.BoxGeometry(0.5, 0.03, 0.06), P.steel, 0.6, 5.5, -0.4)
+    cyl(0.03, 0.03, 1.2, P.steel, 0.9, 5.02, 0.5, 6)
+    const signMat = glowMat(accent, 1)
+    box(2.0, 0.16, 0.06, signMat, 0, 4.66, 0.93)
     const cap = Math.max(1, num(def.cfg.c, 1))
+    const warnRed = new THREE.Color(0xff2a3a)
     anim = (c) => {
       const util = clamp(c.busy / cap, 0, 1)
-      const lit = c.down ? n : Math.round(6 + util * (n - 6))
-      const fl = c.down ? Math.floor(c.t * 5) % 2 : 0
-      const s = `${lit}|${c.down}|${fl}`
-      if (s === sig) return
-      sig = s
-      for (let i = 0; i < n; i++) {
-        const rank = order[i]
-        if (c.down) win.setColorAt(i, rank % 2 === fl ? red : dim)
-        else win.setColorAt(i, rank < lit ? on : off)
+      const fl = c.down ? (Math.floor(c.t * 5) % 2 ? 1 : 0.15) : 1
+      const base = 0.12 + util * 0.9
+      for (const m of [mF, mS]) {
+        m.emissiveIntensity = (0.22 + c.night * 1.2) * base * (c.down ? 0.4 : 1) * 1.0
+        if (c.down) m.emissive.copy(warnRed).multiplyScalar(fl)
+        else m.emissive.setRGB(1, 1, 1)
       }
-      if (win.instanceColor) win.instanceColor.needsUpdate = true
+      fan.rotation.y += c.dt * (3 + util * 18)
     }
   } else if (def.kind === 'queue') {
     const durable = truthy(def.cfg.durable, true)
-    top = 2.4
-    const wallMat = durable
-      ? body(th.dark ? 0x7a8696 : 0xaab6c4, { rough: 0.9, metal: 0.05 })
-      : body(accent, { opacity: 0.3, rough: 0.2, emissive: accent, ei: 0.12 })
-    add(new THREE.BoxGeometry(3.4, 1.5, 1.9), wallMat, 0, 0.93, -0.85)
+    top = 3.0
+    const wallTex = corrugatedTex(kit, durable ? '#6f8394' : '#8a8f96')
+    wallTex.repeat.set(3, 1)
+    const wallMat = durable ? new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.55, metalness: 0.5 }) : new THREE.MeshStandardMaterial({ color: accent, transparent: true, opacity: 0.3, roughness: 0.1, emissive: accent, emissiveIntensity: 0.12 })
+    kit.list.push(wallMat)
+    if (durable) tint(wallMat)
+    box(3.4, 1.5, 1.9, wallMat, 0, 0.16, -0.85)
     const shape = new THREE.Shape()
-    shape.moveTo(-1.0, 0)
-    shape.lineTo(1.0, 0)
-    shape.lineTo(0, 0.62)
+    shape.moveTo(-1.05, 0)
+    shape.lineTo(1.05, 0)
+    shape.lineTo(0, 0.55)
     shape.closePath()
     const eg = new THREE.ExtrudeGeometry(shape, { depth: 3.6, bevelEnabled: false })
     eg.translate(0, 0, -1.8)
     eg.rotateY(Math.PI / 2)
-    add(eg, durable ? kit.m(th.bodyDark, { rough: 0.8 }) : kit.m(accent, { opacity: 0.4, emissive: accent, ei: 0.2 }), 0, 1.68, -0.85)
+    add(eg, durable ? P.roof : kit.m(accent, { opacity: 0.4, emissive: accent, ei: 0.2 }), 0, 1.66, -0.85)
     if (durable) {
-      add(new THREE.BoxGeometry(0.5, 0.42, 0.08), kit.m(accent, { emissive: accent, ei: 0.5 }), 0, 1.15, 0.13)
-      const sh = add(new THREE.TorusGeometry(0.14, 0.03, 8, 20, Math.PI), kit.m(0xd8dee6, { metal: 0.8 }), 0, 1.36, 0.13)
-      sh.rotation.z = 0
+      for (let i = 0; i < 3; i++) {
+        const dx = -1.0 + i * 1.0
+        box(0.8, 1.0, 0.05, P.steel, dx, 0.2, 0.12)
+        for (let k = 0; k < 6; k++) box(0.8, 0.012, 0.055, P.steelDark, dx, 0.28 + k * 0.16, 0.12)
+        box(0.9, 0.06, 0.12, P.yellow, dx, 0.2, 0.2)
+      }
+      box(0.7, 0.24, 0.05, glowMat(accent, 0.7), 0, 1.38, 0.14)
+      for (let i = 0; i < 3; i++) cyl(0.12, 0.12, 0.1, P.steelDark, -1.0 + i * 1.0, 1.6, -0.2, 12)
     } else {
-      const wf = kit.b(accent, 0.8)
       const edges = new THREE.LineSegments(kit.g(new THREE.EdgesGeometry(new THREE.BoxGeometry(3.4, 1.5, 1.9))), new THREE.LineBasicMaterial({ color: accent }))
       kit.list.push(edges.material as THREE.Material)
-      edges.position.set(0, 0.93, -0.85)
+      edges.position.set(0, 0.91, -0.85)
       group.add(edges)
-      void wf
     }
-    add(new THREE.BoxGeometry(3.3, 0.08, 1.9), kit.m(th.bodyDark), 0, 0.2, 1.1)
-    const belt = add(new THREE.BoxGeometry(3.3, 0.04, 0.3), kit.m(0x222a33), 0, 0.26, 1.95)
-    void belt
+    box(3.3, 0.1, 1.7, P.concrete, 0, 0.16, 1.15)
     const crateGeo = kit.g(new THREE.BoxGeometry(0.34, 0.28, 0.34))
-    const cmat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0.1 })
+    const cmat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 })
     kit.list.push(cmat)
     const MAXC = 56
     const crates = new THREE.InstancedMesh(crateGeo, cmat, MAXC)
+    crates.castShadow = true
+    crates.receiveShadow = true
     crates.count = 0
     const d = new THREE.Object3D()
+    const palletGeo = kit.g(new THREE.BoxGeometry(0.44, 0.06, 0.44))
     for (let i = 0; i < MAXC; i++) {
       const s = stackSlot(i, 7, 4)
-      d.position.set(-1.26 + s.c * 0.42, 0.38 + s.l * 0.3, 0.55 + s.r * 0.4)
+      d.position.set(-1.26 + s.c * 0.42, 0.37 + s.l * 0.3, 0.55 + s.r * 0.4)
+      d.rotation.set(0, ((i * 37) % 7) * 0.02, 0)
       d.updateMatrix()
       crates.setMatrixAt(i, d.matrix)
-      crates.setColorAt(i, new THREE.Color().setHSL(0.09 + (i % 5) * 0.012, 0.8, 0.5 + (i % 3) * 0.06))
+      crates.setColorAt(i, new THREE.Color().setHSL(0.08 + (i % 5) * 0.008, 0.38, 0.5 + (i % 3) * 0.05))
     }
     group.add(crates)
+    for (let c = 0; c < 7; c++) for (let r = 0; r < 4; r++) {
+      const m = new THREE.Mesh(palletGeo, P.wood)
+      m.position.set(-1.26 + c * 0.42, 0.29, 0.55 + r * 0.4)
+      m.receiveShadow = true
+      group.add(m)
+    }
+    const fork = new THREE.Group()
+    fork.position.set(1.9, 0.26, 1.6)
+    fork.rotation.y = -0.5
+    group.add(fork)
+    box(0.5, 0.35, 0.8, P.yellow, 0, 0.1, 0, fork)
+    box(0.5, 0.04, 0.5, P.steelDark, 0, 0.5, -0.05, fork)
+    box(0.05, 0.9, 0.05, P.steelDark, -0.17, 0.1, 0.45, fork)
+    box(0.05, 0.9, 0.05, P.steelDark, 0.17, 0.1, 0.45, fork)
     badge = new Badge(kit, '#' + accent.toString(16).padStart(6, '0'))
-    badge.sprite.position.set(0, 2.55, 0)
+    badge.sprite.position.set(0, 2.75, 0)
     group.add(badge.sprite)
     anim = (c) => {
       crates.count = levelFromDepth(c.depth, MAXC)
       badge!.set(c.depth)
     }
   } else if (def.kind === 'topic') {
-    top = 4.2
-    add(new THREE.CylinderGeometry(0.9, 1.2, 0.5, 20), body(th.body), 0, 0.42, 0)
-    add(new THREE.CylinderGeometry(0.1, 0.22, 3.4, 12), body(th.body, { metal: 0.7 }), 0, 2.2, 0)
-    const orb = add(new THREE.SphereGeometry(0.22, 16, 12), kit.b(accent), 0, 4.0, 0)
+    top = 5.6
+    box(1.6, 0.9, 1.4, tint(cl(P.concrete)), 0.0, 0.16, 0.6)
+    box(0.4, 0.62, 0.05, P.steelDark, 0, 0.16, 1.32)
+    const legs: THREE.Mesh[] = []
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const l = cyl(0.05, 0.07, 4.2, tint(cl(P.steel)), sx * 0.5, 0.16, sz * 0.5 - 0.3, 8)
+      l.rotation.set(sz * 0.07, 0, -sx * 0.07)
+      legs.push(l)
+    }
+    for (let i = 0; i < 7; i++) {
+      const y = 0.6 + i * 0.58
+      const w = 1.0 - i * 0.1
+      box(w, 0.035, 0.035, i % 2 ? P.orange : P.white, 0, y, -0.3 + w / 2)
+      box(w, 0.035, 0.035, i % 2 ? P.orange : P.white, 0, y, -0.3 - w / 2)
+      box(0.035, 0.035, w, i % 2 ? P.orange : P.white, w / 2, y, -0.3)
+      box(0.035, 0.035, w, i % 2 ? P.orange : P.white, -w / 2, y, -0.3)
+    }
+    box(1.0, 0.08, 1.0, P.steelDark, 0, 3.9, -0.3)
+    for (const [ax, az, ry] of [[0.55, -0.3, Math.PI / 2], [-0.55, -0.3, -Math.PI / 2], [0, 0.25, 0]]) {
+      const dish = add(new THREE.SphereGeometry(0.34, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2.4), P.white, ax, 4.15, az)
+      dish.rotation.set(Math.PI / 2.4, ry, 0)
+    }
+    cyl(0.025, 0.035, 1.3, P.steel, 0, 3.95, -0.3, 8)
+    const orb = add(new THREE.SphereGeometry(0.16, 16, 12), glowMat(0xff3b3b, 1.4), 0, 5.35, -0.3)
     const rs: THREE.Mesh[] = []
     for (let i = 0; i < 3; i++) {
-      const r = add(new THREE.TorusGeometry(0.7, 0.04, 8, 48), kit.b(accent, 0.6, true), 0, 3.5, 0)
+      const r = add(new THREE.TorusGeometry(0.7, 0.035, 8, 48), kit.b(accent, 0.6, true), 0, 4.3, -0.3)
       r.rotation.x = Math.PI / 2
       rs.push(r)
     }
@@ -275,150 +320,295 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
       })
     }
   } else if (def.kind === 'router') {
-    top = 2.2
-    add(new THREE.CylinderGeometry(1.5, 1.62, 0.55, 8), body(th.body), 0, 0.45, 0)
-    add(new THREE.CylinderGeometry(1.25, 1.25, 0.06, 8), kit.m(th.bodyDark), 0, 0.76, 0)
-    const arrow = new THREE.Group()
-    arrow.position.y = 1.15
-    group.add(arrow)
-    const cone = add(new THREE.ConeGeometry(0.4, 1.1, 3), kit.m(accent, { emissive: accent, ei: 0.45 }), 0, 0, 0.35, arrow)
+    top = 3.0
+    const asph = tint(P.concreteDark.clone())
+    kit.list.push(asph)
+    asph.color.setHex(0x4b4e52)
+    cyl(1.8, 1.9, 0.1, asph, 0, 0.14, 0, 48)
+    const mark = kit.b(0xf5f5f0, 0.85)
+    const ringM = add(new THREE.TorusGeometry(1.5, 0.025, 6, 64), mark, 0, 0.26, 0)
+    ringM.rotation.x = Math.PI / 2
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2
+      const dash = add(new THREE.BoxGeometry(0.28, 0.01, 0.06), mark, Math.cos(a) * 1.0, 0.27, Math.sin(a) * 1.0)
+      dash.rotation.y = -a
+    }
+    const grass = kit.m(0x4c7a3a, { rough: 0.95, metal: 0 })
+    cyl(0.62, 0.7, 0.16, grass, 0, 0.18, 0, 28)
+    cyl(0.05, 0.06, 2.0, P.steel, 0, 0.3, 0, 8)
+    const sign = new THREE.Group()
+    sign.position.y = 2.1
+    group.add(sign)
+    cyl(0.55, 0.55, 0.06, kit.m(0x1a5fb4, { rough: 0.5, metal: 0.1 }), 0, 0, 0, 32, sign).rotation.x = Math.PI / 2
+    const cone = add(new THREE.ConeGeometry(0.2, 0.5, 3), glowMat(0xffffff, 0.5), 0, 0.1, 0.06, sign)
     cone.rotation.x = Math.PI / 2
-    add(new THREE.CylinderGeometry(0.12, 0.12, 0.8, 10), kit.m(accent, { emissive: accent, ei: 0.3 }), 0, 0, -0.4, arrow).rotation.x = Math.PI / 2
+    cone.rotation.z = Math.PI / 2
+    box(0.1, 0.1, 0.1, P.steelDark, 0, -0.55, 0, sign)
     anim = (c) => {
-      arrow.rotation.y += c.dt * (0.7 + c.act * 6)
-      arrow.position.y = 1.15 + Math.sin(c.t * 2) * 0.05
+      sign.rotation.y += c.dt * (0.7 + c.act * 6)
+      sign.position.y = 2.1 + Math.sin(c.t * 2) * 0.04
     }
   } else if (def.kind === 'splitter') {
-    top = 2.8
-    add(new THREE.CylinderGeometry(1.2, 1.35, 0.4, 24), body(th.body), 0, 0.36, 0)
-    const prism = add(new THREE.CylinderGeometry(0.75, 0.75, 1.1, 3), kit.m(accent, { opacity: 0.55, rough: 0.1, emissive: accent, ei: 0.35 }), 0, 1.45, 0)
-    prism.rotation.z = Math.PI / 2
-    prism.rotation.y = Math.PI / 6
-    const beams: THREE.Mesh[] = []
-    const bg = kit.g(new THREE.BoxGeometry(1.4, 0.06, 0.06))
+    top = 3.0
+    box(2.8, 0.14, 2.2, P.concrete, 0, 0.16, 0)
+    const pipeM = tint(cl(P.steel))
+    const inP = add(new THREE.CylinderGeometry(0.2, 0.2, 1.5, 20), pipeM, -1.0, 1.0, 0)
+    inP.rotation.z = Math.PI / 2
+    add(new THREE.SphereGeometry(0.34, 20, 16), pipeM, -0.2, 1.0, 0)
+    const flows: THREE.Mesh[] = []
+    const cols = [0xff6b9a, 0xffd166, 0x4cc9f0]
     for (let i = 0; i < 3; i++) {
-      const bm = new THREE.Mesh(bg, kit.b(0xffffff, 0.6, true))
-      const a = ((i - 1) * 28 * Math.PI) / 180
-      bm.position.set(0.8 + Math.cos(a) * 0.7, 1.45 + Math.sin(a) * 0.7, 0)
-      bm.rotation.z = a
-      bm.material = kit.b([0xff6b9a, 0xffd166, 0x4cc9f0][i], 0.7, true)
-      group.add(bm)
-      beams.push(bm)
+      const a = ((i - 1) * 34 * Math.PI) / 180
+      const L = 1.4
+      const pm = add(new THREE.CylinderGeometry(0.15, 0.15, L, 18), pipeM, 0.4 + Math.cos(a) * (L / 2), 1.0 + Math.sin(a) * (L / 2), (i - 1) * 0.05)
+      pm.rotation.z = Math.PI / 2 + a
+      const inner = add(new THREE.CylinderGeometry(0.075, 0.075, L * 0.92, 10), kit.b(cols[i], 0.7, true), pm.position.x, pm.position.y, pm.position.z)
+      inner.rotation.z = pm.rotation.z
+      flows.push(inner)
+      const fl = add(new THREE.CylinderGeometry(0.22, 0.22, 0.06, 18), P.steelDark, 0.4 + Math.cos(a) * L, 1.0 + Math.sin(a) * L, (i - 1) * 0.05)
+      fl.rotation.z = Math.PI / 2 + a
     }
-    const inbeam = add(new THREE.BoxGeometry(0.9, 0.07, 0.07), kit.b(0xffffff, 0.8, true), -0.95, 1.45, 0)
+    const fin = add(new THREE.CylinderGeometry(0.22, 0.22, 0.06, 18), P.steelDark, -1.7, 1.0, 0)
+    fin.rotation.z = Math.PI / 2
+    const wheel = add(new THREE.TorusGeometry(0.2, 0.03, 8, 20), P.orange, -0.2, 1.6, 0)
+    wheel.rotation.x = Math.PI / 2
+    cyl(0.03, 0.03, 0.3, P.steelDark, -0.2, 1.3, 0, 8)
+    const gauge = add(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 20), P.white, 0.8, 1.45, 0.0)
+    gauge.rotation.x = Math.PI / 2
+    const inb = add(new THREE.CylinderGeometry(0.07, 0.07, 1.3, 10), kit.b(0xffffff, 0.8, true), -1.0, 1.0, 0)
+    inb.rotation.z = Math.PI / 2
     anim = (c) => {
-      beams.forEach((b, i) => {
+      flows.forEach((b, i) => {
         ;(b.material as THREE.MeshBasicMaterial).opacity = 0.25 + c.act * 0.7 + Math.sin(c.t * 4 + i) * 0.08
       })
-      ;(inbeam.material as THREE.MeshBasicMaterial).opacity = 0.3 + c.act * 0.6
+      ;(inb.material as THREE.MeshBasicMaterial).opacity = 0.3 + c.act * 0.6
+      wheel.rotation.z += c.dt * c.act * 3
     }
   } else if (def.kind === 'aggregator') {
-    top = 2.8
-    add(new THREE.CylinderGeometry(1.2, 1.35, 0.4, 24), body(th.body), 0, 0.36, 0)
-    add(new THREE.CylinderGeometry(1.45, 0.4, 1.4, 28, 1, true), kit.m(accent, { opacity: 0.6, side: THREE.DoubleSide, emissive: accent, ei: 0.2, rough: 0.2 }), 0, 1.65, 0)
-    add(new THREE.CylinderGeometry(0.4, 0.4, 0.7, 16), body(th.body), 0, 0.95, 0)
+    top = 3.6
+    const tex = corrugatedTex(kit, '#d9dde0')
+    tex.repeat.set(2, 1)
+    const silo = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, metalness: 0.65 })
+    kit.list.push(silo)
+    tint(silo)
+    for (const sx of [-0.62, 0.62]) {
+      cyl(0.55, 0.55, 2.2, silo, sx, 0.8, -0.2, 32)
+      add(new THREE.ConeGeometry(0.55, 0.45, 32), silo, sx, 3.25, -0.2)
+      cyl(0.55, 0.14, 0.6, silo, sx, 0.16, -0.2, 32).scale.y = 1
+    }
+    box(1.8, 0.1, 0.5, P.steelDark, 0, 0.9, 0.9)
+    box(0.5, 0.36, 1.2, P.steelDark, 0, 0.2, 0.6)
+    add(new THREE.CylinderGeometry(1.0, 0.3, 0.8, 32, 1, true), kit.m(accent, { opacity: 0.55, side: THREE.DoubleSide, emissive: accent, ei: 0.2, rough: 0.2 }), 0, 3.5, 0.9)
     const drops: THREE.Mesh[] = []
-    const dg = kit.g(new THREE.SphereGeometry(0.1, 10, 8))
+    const dg = kit.g(new THREE.SphereGeometry(0.09, 10, 8))
     const cols = [0xff6b9a, 0xffd166, 0x4cc9f0]
     for (let i = 0; i < 3; i++) {
       const m = new THREE.Mesh(dg, kit.b(cols[i]))
       group.add(m)
       drops.push(m)
     }
+    const ladder = box(0.06, 3.2, 0.06, P.steelDark, -1.2, 0.2, -0.2)
+    void ladder
     anim = (c) => {
       drops.forEach((m, i) => {
         const p = (c.t * (0.5 + c.act * 1.5) + i / 3) % 1
         const a = i * 2.1 + 0.3
-        const r = 1.2 * (1 - p)
-        m.position.set(Math.cos(a) * r, 2.3 - p * 1.4, Math.sin(a) * r)
+        const r = 0.9 * (1 - p)
+        m.position.set(Math.cos(a) * r, 3.9 - p * 1.4, 0.9 + Math.sin(a) * r)
         m.visible = c.act > 0.05 || c.busy > 0
       })
     }
   } else if (def.kind === 'translator') {
-    top = 2.6
-    add(new THREE.BoxGeometry(2.6, 0.5, 1.2), body(th.body), 0, 0.42, 0)
+    top = 4.2
+    const brickM = tint(cl(P.brick))
+    box(2.8, 1.5, 1.8, brickM, -0.1, 0.16, -0.6)
+    for (let i = 0; i < 3; i++) {
+      const sh = new THREE.Shape()
+      sh.moveTo(0, 0)
+      sh.lineTo(0.9, 0)
+      sh.lineTo(0, 0.5)
+      sh.closePath()
+      const g = new THREE.ExtrudeGeometry(sh, { depth: 1.8, bevelEnabled: false })
+      g.translate(0, 0, -0.9)
+      add(g, P.roof, -1.4 + i * 0.93, 1.66, -0.6)
+      box(0.04, 0.4, 1.7, P.glass, -1.4 + i * 0.93 + 0.86, 1.68, -0.6)
+    }
+    cyl(0.28, 0.34, 3.2, brickM, 1.05, 0.16, -1.0, 16)
+    cyl(0.32, 0.32, 0.12, P.steelDark, 1.05, 3.36, -1.0, 16)
+    const stackM = kit.b(0x9aa0a8, 0.4)
+    const puffs: THREE.Mesh[] = []
+    const pg = kit.g(new THREE.SphereGeometry(0.22, 10, 8))
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.Mesh(pg, stackM)
+      group.add(m)
+      puffs.push(m)
+    }
+    box(0.5, 0.8, 0.05, P.steelDark, -0.9, 0.16, 0.31)
+    const frame = new THREE.Group()
+    frame.position.set(0.2, 1.1, 0.75)
+    group.add(frame)
+    box(2.2, 0.08, 0.7, P.steelDark, 0, -0.9, 0, frame)
     const wrap = new THREE.Group()
-    wrap.position.set(0, 1.5, 0)
     wrap.rotation.x = Math.PI / 2
-    group.add(wrap)
-    const g1 = gear(kit, 0.85, 10, accent, 0.3)
-    g1.position.set(-0.75, 0, 0)
-    const g2 = gear(kit, 0.62, 8, 0xffd166, 0.3)
-    g2.position.set(0.72, 0, 0.0)
+    frame.add(wrap)
+    const mkGear = (r: number, teeth: number, color: THREE.Material) => {
+      const g = new THREE.Group()
+      add(new THREE.CylinderGeometry(r, r, 0.26, 30), color, 0, 0, 0, g)
+      const tg = kit.g(new THREE.BoxGeometry(r * 0.36, 0.26, r * 0.3))
+      for (let i = 0; i < teeth; i++) {
+        const a = (i / teeth) * Math.PI * 2
+        const t = new THREE.Mesh(tg, color)
+        t.position.set(Math.cos(a) * (r + r * 0.1), 0, Math.sin(a) * (r + r * 0.1))
+        t.rotation.y = -a
+        t.castShadow = true
+        g.add(t)
+      }
+      add(new THREE.CylinderGeometry(r * 0.28, r * 0.28, 0.32, 12), P.steelDark, 0, 0, 0, g)
+      return g
+    }
+    const g1 = mkGear(0.62, 12, kit.m(accent, { rough: 0.35, metal: 0.7 }))
+    g1.position.set(-0.55, 0, 0)
+    const g2 = mkGear(0.45, 9, P.yellow)
+    g2.position.set(0.55, 0, 0)
     wrap.add(g1, g2)
     anim = (c) => {
       const w = 0.4 + c.act * 3.5
       g1.rotation.y += c.dt * w
-      g2.rotation.y -= c.dt * w * (0.85 / 0.62)
-    }
-  } else if (def.kind === 'enricher') {
-    top = 2.0
-    add(new THREE.BoxGeometry(2.2, 0.3, 2.2), body(th.bodyDark, { metal: 0.5 }), 0, 0.7, 0)
-    const pinGeo = kit.g(new THREE.BoxGeometry(0.1, 0.16, 0.34))
-    const pinMat = kit.m(0xd8dee6, { metal: 0.9, rough: 0.25 })
-    for (let i = 0; i < 6; i++) {
-      for (const s of [-1, 1]) {
-        const p = new THREE.Mesh(pinGeo, pinMat)
-        p.position.set(s * 1.25, 0.7, -0.85 + i * 0.34)
-        group.add(p)
-        const q = new THREE.Mesh(pinGeo, pinMat)
-        q.rotation.y = Math.PI / 2
-        q.position.set(-0.85 + i * 0.34, 0.7, s * 1.25)
-        group.add(q)
-      }
-    }
-    add(new THREE.BoxGeometry(1.3, 0.12, 1.3), body(th.body, { metal: 0.6 }), 0, 0.94, 0)
-    const glow = add(new THREE.PlaneGeometry(1.0, 1.0), kit.b(accent, 0.5, true), 0, 1.02, 0)
-    glow.rotation.x = -Math.PI / 2
-    add(new THREE.BoxGeometry(0.2, 0.6, 0.2), kit.m(0xd8dee6, { metal: 0.9 }), 0, 1.3, 0)
-    anim = (c) => {
-      ;(glow.material as THREE.MeshBasicMaterial).opacity = 0.25 + c.act * 0.6 + Math.sin(c.t * 3) * 0.05
-    }
-  } else if (def.kind === 'filter') {
-    top = 3.0
-    add(new THREE.BoxGeometry(0.28, 2.6, 0.28), body(th.body), -1.35, 1.45, 0)
-    add(new THREE.BoxGeometry(0.28, 2.6, 0.28), body(th.body), 1.35, 1.45, 0)
-    add(new THREE.BoxGeometry(3.0, 0.28, 0.4), body(th.body), 0, 2.75, 0)
-    const bars: THREE.Mesh[] = []
-    const bgeo = kit.g(new THREE.BoxGeometry(0.09, 2.2, 0.09))
-    for (let i = 0; i < 7; i++) {
-      const m = new THREE.Mesh(bgeo, kit.m(accent, { emissive: accent, ei: 0.2 }))
-      m.position.set(-1.05 + i * 0.35, 1.5, 0)
-      group.add(m)
-      bars.push(m)
-    }
-    anim = (c) => {
-      bars.forEach((m, i) => {
-        const mm = m.material as THREE.MeshStandardMaterial
-        mm.emissiveIntensity = 0.15 + c.act * (0.8 + Math.sin(c.t * 8 + i) * 0.4)
-        m.position.y = 1.5 + Math.sin(c.t * 6 + i * 0.9) * 0.05 * c.act
+      g2.rotation.y -= c.dt * w * (0.62 / 0.45)
+      puffs.forEach((m, i) => {
+        const p = (c.t * 0.3 + i / puffs.length) % 1
+        m.position.set(1.05 + p * 0.5, 3.5 + p * 1.2, -1.0)
+        m.scale.setScalar(0.5 + p * 1.4)
+        m.visible = c.act > 0.05 || c.busy > 0
+        ;(m.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - p)
       })
     }
+  } else if (def.kind === 'enricher') {
+    top = 3.4
+    const bodyM = tint(cl(P.concrete))
+    box(3.0, 1.5, 2.0, bodyM, 0, 0.16, 0)
+    box(2.2, 1.0, 0.05, P.glass, 0, 0.4, 1.02)
+    const rackGeo = kit.g(new THREE.BoxGeometry(0.32, 0.9, 0.5))
+    const rackM = kit.m(0x23272c, { rough: 0.5, metal: 0.6 })
+    const ledGeo = kit.g(new THREE.BoxGeometry(0.04, 0.8, 0.02))
+    const leds: THREE.MeshStandardMaterial[] = []
+    for (let i = 0; i < 6; i++) {
+      const r = new THREE.Mesh(rackGeo, rackM)
+      r.position.set(-1.0 + i * 0.4, 0.86, 0.6)
+      r.castShadow = true
+      group.add(r)
+      const lm = kit.m(0x101010, { emissive: i % 2 ? accent : 0x35d6ff, ei: 1, rough: 0.4 })
+      leds.push(lm)
+      const l = new THREE.Mesh(ledGeo, lm)
+      l.position.set(-1.0 + i * 0.4, 0.86, 0.86)
+      group.add(l)
+    }
+    const fans: THREE.Mesh[] = []
+    for (let i = 0; i < 3; i++) {
+      cyl(0.36, 0.38, 0.22, P.steelDark, -0.9 + i * 0.9, 1.66, -0.3, 20)
+      const f = add(new THREE.BoxGeometry(0.58, 0.02, 0.07), P.steel, -0.9 + i * 0.9, 1.92, -0.3)
+      fans.push(f)
+    }
+    box(0.9, 0.5, 0.6, P.steelDark, 1.0, 0.16, -1.3)
+    cyl(0.04, 0.04, 1.1, P.steel, -1.4, 1.66, 0.7, 6)
+    anim = (c) => {
+      leds.forEach((m, i) => {
+        m.emissiveIntensity = 0.3 + (0.4 + c.act * 1.8) * (0.5 + 0.5 * Math.sin(c.t * (3 + i) + i))
+      })
+      fans.forEach((f, i) => {
+        f.rotation.y += c.dt * (4 + c.act * 14) * (i % 2 ? 1 : -1)
+      })
+    }
+  } else if (def.kind === 'filter') {
+    top = 3.4
+    box(3.6, 0.1, 2.0, P.roof, 0, 0.16, 0.1)
+    const arch = tint(cl(P.steelDark))
+    box(0.22, 2.4, 0.5, arch, -1.3, 0.2, 0)
+    box(0.22, 2.4, 0.5, arch, 1.3, 0.2, 0)
+    box(2.8, 0.3, 0.5, arch, 0, 2.5, 0)
+    box(2.4, 0.12, 0.12, P.yellow, 0, 2.15, 0.26)
+    const bars: THREE.Mesh[] = []
+    const gm: THREE.MeshStandardMaterial[] = []
+    for (let i = 0; i < 6; i++) {
+      const m = glowMat(accent, 0.6)
+      gm.push(m)
+      const b = add(new THREE.BoxGeometry(0.07, 1.9, 0.05), m, -1.0 + i * 0.4, 1.15, 0)
+      bars.push(b)
+    }
+    box(0.8, 1.2, 0.8, P.white, -2.0, 0.16, 0.7)
+    box(0.84, 0.12, 0.84, P.steelDark, -2.0, 1.36, 0.7)
+    box(0.6, 0.5, 0.04, P.glass, -2.0, 0.7, 1.12)
+    const boom = new THREE.Group()
+    boom.position.set(1.9, 0.9, 0.9)
+    group.add(boom)
+    box(0.3, 0.9, 0.3, P.concrete, 0, -0.74, 0, boom)
+    const stripes = 6
+    for (let i = 0; i < stripes; i++) box(2.1 / stripes, 0.1, 0.1, i % 2 ? P.white : P.orange, -((i + 0.5) * 2.1) / stripes, 0, 0, boom)
+    boom.rotation.z = 0
+    anim = (c) => {
+      bars.forEach((m, i) => {
+        m.position.y = 1.15 + Math.sin(c.t * 6 + i * 0.9) * 0.05 * c.act
+      })
+      gm.forEach((m, i) => {
+        m.emissiveIntensity = 0.3 + c.act * (1.2 + Math.sin(c.t * 8 + i) * 0.5) + c.night * 0.6
+      })
+      const want = c.act > 0.1 ? -0.95 : 0
+      boom.rotation.z += (want - boom.rotation.z) * Math.min(1, c.dt * 6)
+    }
   } else if (def.kind === 'idem') {
-    top = 2.8
-    add(new THREE.CylinderGeometry(1.35, 1.45, 0.3, 28), body(th.body), 0, 0.31, 0)
-    const pad = add(new THREE.CylinderGeometry(1.0, 1.0, 0.06, 28), kit.m(accent, { emissive: accent, ei: 0.3 }), 0, 0.5, 0)
+    top = 3.6
+    const stone = tint(cl(P.concrete))
+    stone.color.setHex(0xe3dfd4)
+    for (let i = 0; i < 3; i++) box(3.0 - i * 0.2, 0.1, 2.0 - i * 0.2, stone, 0, 0.16 + i * 0.1, -0.2)
+    for (let i = 0; i < 5; i++) cyl(0.14, 0.16, 1.7, stone, -1.12 + i * 0.56, 0.46, 0.35, 18)
+    box(2.9, 0.18, 1.5, stone, 0, 2.16, 0.1)
+    const sh = new THREE.Shape()
+    sh.moveTo(-1.5, 0)
+    sh.lineTo(1.5, 0)
+    sh.lineTo(0, 0.6)
+    sh.closePath()
+    const eg = new THREE.ExtrudeGeometry(sh, { depth: 1.4, bevelEnabled: false })
+    eg.translate(0, 0, -0.7)
+    add(eg, stone, 0, 2.34, 0.1)
+    box(2.0, 1.5, 0.8, stone, 0, 0.46, -0.55)
+    const pad = add(new THREE.CylinderGeometry(0.5, 0.5, 0.06, 28), glowMat(accent, 0.9), 0, 0.72, 1.45)
+    cyl(0.55, 0.55, 0.12, P.wood, 0, 0.16, 1.45, 28)
     const stamp = new THREE.Group()
+    stamp.position.set(0, 0, 1.45)
     group.add(stamp)
-    add(new THREE.CylinderGeometry(0.75, 0.75, 0.22, 24), kit.m(th.bodyDark, { metal: 0.5 }), 0, 0, 0, stamp)
-    add(new THREE.CylinderGeometry(0.16, 0.2, 0.9, 14), kit.m(0xb5651d, { rough: 0.5 }), 0, 0.55, 0, stamp)
-    add(new THREE.SphereGeometry(0.34, 18, 14), kit.m(0xb5651d, { rough: 0.5 }), 0, 1.15, 0, stamp)
+    add(new THREE.CylinderGeometry(0.34, 0.34, 0.14, 24), P.steelDark, 0, 0, 0, stamp)
+    add(new THREE.CylinderGeometry(0.12, 0.16, 0.7, 14), P.wood, 0, 0.42, 0, stamp)
+    add(new THREE.SphereGeometry(0.24, 18, 14), P.wood, 0, 0.9, 0, stamp)
     anim = (c) => {
       const press = c.act > 0.15 ? (Math.sin(c.t * 10) * 0.5 + 0.5) * c.act : 0
-      stamp.position.y = 1.6 - press * 1.0
-      ;(pad.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.3 + press * 1.2
+      stamp.position.y = 1.35 - press * 0.55
+      const pm = pad.material as THREE.MeshStandardMaterial
+      pm.emissiveIntensity = 0.3 + press * 1.4 + c.night * 0.5
     }
   } else if (def.kind === 'breaker') {
-    top = 3.0
-    add(new THREE.BoxGeometry(2.0, 2.2, 0.9), body(th.body, { metal: 0.5 }), 0, 1.25, 0)
-    add(new THREE.BoxGeometry(1.5, 1.7, 0.06), kit.m(th.bodyDark), 0, 1.25, 0.48)
+    top = 3.6
+    box(3.2, 0.1, 2.4, P.concrete, 0, 0.16, 0)
+    const tank = tint(cl(P.steelDark))
+    tank.color.setHex(0x607264)
+    box(1.3, 1.3, 0.9, tank, -0.7, 0.26, -0.3)
+    for (let i = 0; i < 7; i++) box(0.04, 1.0, 0.2, tank, -1.28 + i * 0.1, 0.4, 0.28)
+    for (let i = 0; i < 3; i++) {
+      const x = -1.05 + i * 0.35
+      cyl(0.05, 0.05, 0.3, P.steelDark, x, 1.56, -0.3, 8)
+      for (let k = 0; k < 4; k++) cyl(0.12 - k * 0.012, 0.12 - k * 0.012, 0.07, k % 2 ? P.white : kit.m(0x8a5b3c, { rough: 0.35, metal: 0.1 }), x, 1.8 + k * 0.1, -0.3, 14)
+    }
+    const swb = box(1.0, 1.9, 0.7, tint(cl(P.steelDark)), 0.9, 0.26, -0.5)
+    void swb
     const pivot = new THREE.Group()
-    pivot.position.set(0, 1.0, 0.6)
+    pivot.position.set(0.9, 1.1, 0.0)
     group.add(pivot)
-    add(new THREE.CylinderGeometry(0.07, 0.07, 1.0, 10), kit.m(0xd8dee6, { metal: 0.8 }), 0, 0.5, 0, pivot)
-    add(new THREE.SphereGeometry(0.15, 12, 10), kit.m(0xff4d5e, { emissive: 0xff4d5e, ei: 0.4 }), 0, 1.0, 0, pivot)
+    add(new THREE.CylinderGeometry(0.05, 0.05, 0.9, 10), P.steel, 0, 0.45, 0, pivot)
+    add(new THREE.SphereGeometry(0.13, 12, 10), kit.m(0xff4d5e, { emissive: 0xff4d5e, ei: 0.5 }), 0, 0.92, 0, pivot)
+    for (const sx of [-1.5, 1.5]) for (let i = 0; i < 5; i++) box(0.03, 1.0, 0.03, P.steelDark, sx, 0.2, -1.0 + i * 0.5)
+    box(3.0, 0.03, 0.03, P.steelDark, 0, 1.15, -1.0)
     const lampMat = kit.b(0x2ee59d)
-    const lamp = add(new THREE.SphereGeometry(0.3, 18, 14), lampMat, 0, 2.7, 0)
+    cyl(0.03, 0.03, 1.2, P.steel, 1.4, 0.2, 0.9, 8)
+    const lamp = add(new THREE.SphereGeometry(0.2, 18, 14), lampMat, 1.4, 1.6, 0.9)
     const green = new THREE.Color(0x2ee59d)
     const redc = new THREE.Color(0xff4d5e)
     const amber = new THREE.Color(0xffb020)
@@ -430,38 +620,45 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
       lamp.scale.setScalar(1 + (st === 1 ? Math.sin(c.t * 8) * 0.12 : 0))
     }
   } else {
-    top = 2.4
-    const binMat = body(th.dark ? 0x3d2a30 : 0x9a7078, { rough: 0.7 })
-    const bin = add(new THREE.CylinderGeometry(1.3, 0.95, 1.5, 4, 1, true), binMat, 0, 0.95, 0)
-    bin.rotation.y = Math.PI / 4
-    ;(bin.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide
-    add(new THREE.CylinderGeometry(0.95, 0.95, 0.06, 4), kit.m(th.bodyDark), 0, 0.22, 0).rotation.y = Math.PI / 4
-    const lid = add(new THREE.BoxGeometry(2.1, 0.1, 1.5), kit.m(th.bodyDark), 0.85, 1.9, 0)
-    lid.rotation.z = -0.55
-    const glowMat = kit.b(0xff4d5e, 0.4, true)
-    const glow = add(new THREE.PlaneGeometry(1.6, 1.6), glowMat, 0, 1.4, 0)
+    top = 3.0
+    const wall = tint(cl(P.concrete))
+    wall.color.setHex(0xb8b2a6)
+    box(3.0, 1.2, 0.2, wall, 0, 0.16, -1.2)
+    box(0.2, 1.2, 2.4, wall, -1.4, 0.16, 0)
+    box(0.2, 1.2, 2.4, wall, 1.4, 0.16, 0)
+    const skip = tint(cl(P.orange))
+    box(1.1, 0.6, 0.8, skip, -0.6, 0.2, -0.6)
+    box(1.1, 0.6, 0.8, tint(cl(P.steelDark)), 0.7, 0.2, -0.6)
+    for (let i = 0; i < 5; i++) box(0.04, 0.5, 0.82, P.steelDark, -1.0 + i * 0.25, 0.28, -0.6)
+    const glowMatD = kit.b(0xff4d5e, 0.4, true)
+    const glow = add(new THREE.PlaneGeometry(1.8, 1.4), glowMatD, 0, 1.4, 0.4)
     glow.rotation.x = -Math.PI / 2
     const trashGeo = kit.g(new THREE.BoxGeometry(0.28, 0.2, 0.2))
-    const tm = new THREE.MeshStandardMaterial({ color: 0xff4d5e, emissive: 0xff2038, emissiveIntensity: 0.6, roughness: 0.6 })
+    const tm = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75, metalness: 0.1 })
     kit.list.push(tm)
     const trash = new THREE.InstancedMesh(trashGeo, tm, 36)
+    trash.castShadow = true
     trash.count = 0
     const d = new THREE.Object3D()
+    const junk = [0xc0392b, 0x7f8c8d, 0xd4a017, 0x34495e, 0x8e5a3c]
     for (let i = 0; i < 36; i++) {
       const s = stackSlot(i, 4, 3)
-      d.position.set(-0.55 + s.c * 0.36 + (i % 2) * 0.05, 0.4 + s.l * 0.22, -0.4 + s.r * 0.4)
-      d.rotation.set(0.2 * ((i % 3) - 1), i * 0.9, 0.15 * ((i % 4) - 1.5))
+      d.position.set(-0.55 + s.c * 0.36 + (i % 2) * 0.05, 0.4 + s.l * 0.22, 0.15 + s.r * 0.4)
+      d.rotation.set(0.3 * ((i % 3) - 1), i * 0.9, 0.2 * ((i % 4) - 1.5))
       d.updateMatrix()
       trash.setMatrixAt(i, d.matrix)
+      trash.setColorAt(i, new THREE.Color(junk[i % junk.length]))
     }
     group.add(trash)
+    cyl(0.04, 0.04, 1.6, P.steel, 1.2, 0.2, 1.0, 8)
+    box(0.7, 0.4, 0.05, glowMat(0xff4d5e, 0.6), 1.2, 1.55, 1.0)
     badge = new Badge(kit, '#ff4d5e')
-    badge.sprite.position.set(0, 2.6, 0)
+    badge.sprite.position.set(0, 2.5, 0)
     group.add(badge.sprite)
     anim = (c) => {
       const fill = clamp(c.depth / 20, 0, 1)
       trash.count = levelFromDepth(c.depth, 36)
-      glowMat.opacity = 0.12 + fill * 0.7
+      glowMatD.opacity = 0.12 + fill * 0.7
       glow.position.y = 0.6 + fill * 0.8
       badge!.set(c.depth)
     }
@@ -487,11 +684,11 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
   beacon.visible = false
 
   const selMat = kit.b(0xffffff, 0.9, true)
-  const sel = add(new THREE.TorusGeometry(2.45, 0.07, 8, 64), selMat, 0, 0.12, 0)
+  const sel = add(new THREE.TorusGeometry(2.55, 0.07, 8, 64), selMat, 0, 0.12, 0)
   sel.rotation.x = Math.PI / 2
   sel.visible = false
   const beamMat = kit.b(accent, 0.18, true)
-  const selBeam = add(new THREE.CylinderGeometry(2.3, 2.3, top + 1.2, 40, 1, true), beamMat, 0, (top + 1.2) / 2, 0)
+  const selBeam = add(new THREE.CylinderGeometry(2.4, 2.4, top + 1.2, 40, 1, true), beamMat, 0, (top + 1.2) / 2, 0)
   selBeam.visible = false
 
   const pickMat = new THREE.MeshBasicMaterial({ visible: false })
@@ -499,7 +696,7 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
   const pick = add(new THREE.BoxGeometry(3.8, top + 0.8, 3.8), pickMat, 0, (top + 0.8) / 2, 0)
   pick.userData.nodeId = def.id
 
-  const red = new THREE.Color(0x7a1220)
+  const red = new THREE.Color(0x3a1a18)
   const tmp = new THREE.Color()
   let mark = 0
   const downSmooth = { v: 0 }
@@ -508,9 +705,12 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
     downSmooth.v += (c.down - downSmooth.v) * Math.min(1, c.dt * 6)
     const dv = downSmooth.v
     for (const b of bodies) {
-      tmp.copy(b.base).lerp(red, dv * 0.8)
+      tmp.copy(b.base).lerp(red, dv * 0.7)
       b.mat.color.copy(tmp)
-      if (b.mat.emissive) b.mat.emissive.setRGB(dv * (0.25 + 0.15 * Math.sin(c.t * 6)), 0, 0)
+    }
+    for (const l of lights) {
+      if (l.mat.emissiveMap) continue
+      l.mat.emissiveIntensity = (0.35 + c.night * 1.3) * l.k
     }
     ringMat.color.setHex(c.down ? 0xff4d5e : accent)
     ringMat.opacity = 0.55 + Math.min(1, c.act) * 0.45

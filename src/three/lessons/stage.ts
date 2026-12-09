@@ -1,0 +1,764 @@
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { Kit, THEMES, type Theme } from '../kit'
+import { ease } from '../math'
+import { buildModel, type Built } from './models'
+import { persistentActs, type Act, type ActorDef, type Lesson, type V3 } from './types'
+
+const FONT = 'Vazirmatn, Tahoma, "Segoe UI", sans-serif'
+const RED = new THREE.Color(0xff4d5e)
+const GRAY = new THREE.Color(0x5a6675)
+const TRAIL = 360
+
+interface Meter {
+  back: THREE.Mesh
+  bar: THREE.Mesh
+  v: number
+  to: number
+  color: THREE.Color
+}
+
+interface ActorRt {
+  def: ActorDef
+  built: Built
+  label: THREE.Sprite
+  tag: THREE.Sprite | null
+  meter: Meter | null
+  glowT: number
+  glowC: THREE.Color
+  dimmed: boolean
+  failed: boolean
+  hidden: boolean
+  ring: number
+}
+
+interface LinkRt {
+  a: string
+  b: string
+  mesh: THREE.Mesh
+  mat: THREE.MeshBasicMaterial
+  base: THREE.Color
+  hot: number
+  dash: boolean
+}
+
+interface PacketRt {
+  obj: THREE.Object3D
+  curve: THREE.CatmullRomCurve3
+  label: THREE.Sprite | null
+  color: THREE.Color
+  t: number
+  delay: number
+  dur: number
+  lostAt: number | null
+  to: string
+  mats: THREE.Material[]
+  trailAcc: number
+}
+
+interface Ripple {
+  mesh: THREE.Mesh
+  t: number
+  active: boolean
+}
+
+export function textSprite(kit: Kit, text: string, sub: string | undefined, ink: string, bg: string, subInk: string, h: number): THREE.Sprite {
+  const key = `ls|${text}|${sub ?? ''}|${ink}|${bg}|${h}`
+  const hit = kit.cache.get(key)
+  const size = 34
+  const probe = document.createElement('canvas').getContext('2d')!
+  probe.font = `700 ${size}px ${FONT}`
+  const w1 = probe.measureText(text).width
+  probe.font = `500 ${size * 0.72}px ${FONT}`
+  const w2 = sub ? probe.measureText(sub).width : 0
+  const W = Math.ceil(Math.max(w1, w2) + 56)
+  const H = sub ? 112 : 64
+  let tex = hit
+  if (!tex) {
+    const cv = document.createElement('canvas')
+    cv.width = W
+    cv.height = H
+    const c = cv.getContext('2d')!
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    c.fillStyle = bg
+    c.beginPath()
+    const r = 18
+    c.moveTo(r, 3)
+    c.arcTo(W - 3, 3, W - 3, H - 3, r)
+    c.arcTo(W - 3, H - 3, 3, H - 3, r)
+    c.arcTo(3, H - 3, 3, 3, r)
+    c.arcTo(3, 3, W - 3, 3, r)
+    c.fill()
+    c.fillStyle = ink
+    c.font = `700 ${size}px ${FONT}`
+    c.fillText(text, W / 2, sub ? H * 0.34 : H / 2 + 2)
+    if (sub) {
+      c.fillStyle = subInk
+      c.font = `500 ${size * 0.72}px "JetBrains Mono", ${FONT}`
+      c.fillText(sub, W / 2, H * 0.72)
+    }
+    tex = new THREE.CanvasTexture(cv)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 4
+    kit.t(tex)
+    kit.cache.set(key, tex)
+  }
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false })
+  kit.list.push(mat)
+  const s = new THREE.Sprite(mat)
+  const hh = sub ? h * 1.75 : h
+  s.scale.set((W / H) * hh, hh, 1)
+  s.userData.bs = [(W / H) * hh, hh]
+  s.renderOrder = 30
+  return s
+}
+
+export class Stage {
+  private renderer: THREE.WebGLRenderer
+  private scene = new THREE.Scene()
+  private camera = new THREE.PerspectiveCamera(45, 1, 0.1, 400)
+  private controls: OrbitControls
+  private kit: Kit
+  private fixed: Kit
+  private th: Theme
+  private actors = new Map<string, ActorRt>()
+  private links: LinkRt[] = []
+  private packets: PacketRt[] = []
+  private ripples: Ripple[] = []
+  private trail: THREE.InstancedMesh
+  private trailAge = new Float32Array(TRAIL)
+  private trailHead = 0
+  private holder = new THREE.Group()
+  private lesson: Lesson | null = null
+  private raf = 0
+  private last = performance.now()
+  private time = 0
+  private camA = { p: new THREE.Vector3(), l: new THREE.Vector3() }
+  private camB = { p: new THREE.Vector3(), l: new THREE.Vector3() }
+  private camT = 1
+  private disposed = false
+  private tmp = new THREE.Object3D()
+  private sun: THREE.DirectionalLight
+  private colTmp = new THREE.Color()
+  private curCam: [V3, V3] = [[0, 12, 16], [0, 0, 0]]
+  private moved = false
+
+  constructor(private canvas: HTMLCanvasElement, theme: 'dark' | 'light') {
+    this.th = THEMES[theme]
+    this.kit = new Kit(this.th)
+    this.fixed = new Kit(this.th)
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = this.th.dark ? 1.25 : 1
+    this.scene.background = new THREE.Color(this.th.bg)
+    this.scene.fog = new THREE.Fog(this.th.fog, 40, 120)
+    this.scene.add(this.holder)
+    this.scene.add(new THREE.HemisphereLight(this.th.dark ? 0xb4cbe6 : 0xffffff, this.th.dark ? 0x26354a : 0xb9c5d1, this.th.dark ? 1.5 : 1.1))
+    this.sun = new THREE.DirectionalLight(0xffffff, this.th.dark ? 2.1 : 1.9)
+    this.sun.position.set(14, 26, 16)
+    this.sun.castShadow = true
+    this.sun.shadow.mapSize.set(2048, 2048)
+    const sc = this.sun.shadow.camera
+    sc.left = -34
+    sc.right = 34
+    sc.top = 34
+    sc.bottom = -34
+    sc.near = 1
+    sc.far = 90
+    this.sun.shadow.bias = -0.0004
+    this.scene.add(this.sun)
+    const floor = new THREE.Mesh(this.fixed.g(new THREE.CircleGeometry(70, 80)), this.fixed.m(this.th.floor, { rough: 0.9, metal: 0 }))
+    floor.rotation.x = -Math.PI / 2
+    floor.position.y = -0.4
+    floor.receiveShadow = true
+    this.scene.add(floor)
+    const grid = new THREE.GridHelper(120, 60, this.th.grid, this.th.grid)
+    const gm = grid.material as THREE.Material
+    gm.transparent = true
+    gm.opacity = 0.28
+    grid.position.y = -0.38
+    this.scene.add(grid)
+    this.controls = new OrbitControls(this.camera, canvas)
+    this.controls.enableDamping = true
+    this.controls.dampingFactor = 0.08
+    this.controls.maxPolarAngle = Math.PI * 0.49
+    this.controls.addEventListener('start', () => (this.moved = true))
+    this.controls.minDistance = 4
+    this.controls.maxDistance = 70
+    const tg = this.fixed.g(new THREE.SphereGeometry(0.09, 8, 6))
+    const tm = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthWrite: false })
+    this.fixed.list.push(tm)
+    this.trail = new THREE.InstancedMesh(tg, tm, TRAIL)
+    this.trail.frustumCulled = false
+    this.trail.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(TRAIL * 3), 3)
+    this.tmp.scale.setScalar(0)
+    this.tmp.updateMatrix()
+    for (let i = 0; i < TRAIL; i++) {
+      this.trail.setMatrixAt(i, this.tmp.matrix)
+      this.trailAge[i] = 99
+    }
+    this.scene.add(this.trail)
+    const rg = this.fixed.g(new THREE.RingGeometry(0.9, 1, 48))
+    for (let i = 0; i < 20; i++) {
+      const m = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }))
+      this.fixed.list.push(m.material as THREE.Material)
+      m.rotation.x = -Math.PI / 2
+      m.visible = false
+      this.scene.add(m)
+      this.ripples.push({ mesh: m, t: 0, active: false })
+    }
+    this.loop = this.loop.bind(this)
+    this.raf = requestAnimationFrame(this.loop)
+  }
+
+  resize(w: number, h: number) {
+    if (w < 2 || h < 2) return
+    this.renderer.setSize(w, h, false)
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+    if (!this.moved && this.camT >= 1) this.setCam(this.curCam, true)
+  }
+
+  load(l: Lesson) {
+    this.clear()
+    this.lesson = l
+    for (const d of l.actors) this.addActor(d)
+    for (const k of l.links) this.addLink(k.a, k.b, k.color, k.dash ?? false)
+    this.setCam(l.cam, true)
+  }
+
+  private clear() {
+    for (const a of this.actors.values()) this.holder.remove(a.built.group, a.label)
+    this.holder.clear()
+    this.actors.clear()
+    this.links = []
+    this.dropPackets()
+    for (let i = 0; i < TRAIL; i++) this.trailAge[i] = 99
+    this.kit.disposeAll()
+    this.kit = new Kit(this.th)
+  }
+
+  private addActor(d: ActorDef) {
+    const built = buildModel(d, this.kit)
+    const ink = this.th.labelInk
+    const label = textSprite(this.kit, d.label, d.sub, ink, this.th.labelBg, this.th.labelSub, 0.8)
+    const isLayer = d.model === 'layer'
+    const lx = d.at[0]
+    const lz = this.labelZ(d)
+    label.position.set(lx, d.at[1] + built.top + (isLayer ? 0.55 : 0.75 + (d.sub ? 0.25 : 0)), lz)
+    this.holder.add(built.group, label)
+    const rt: ActorRt = {
+      def: d,
+      built,
+      label,
+      tag: null,
+      meter: null,
+      glowT: 0,
+      glowC: new THREE.Color(built.accent),
+      dimmed: false,
+      failed: false,
+      hidden: !!d.hidden,
+      ring: 0,
+    }
+    this.actors.set(d.id, rt)
+    this.setVisible(rt)
+  }
+
+  private labelZ(d: ActorDef): number {
+    if (d.model !== 'layer') return d.at[2]
+    const dd = d.d ?? 2
+    return d.at[2] + (dd >= 6 ? dd / 2 + 0.8 : dd / 2 - 0.5)
+  }
+
+  private addLink(a: string, b: string, color: number | undefined, dash: boolean) {
+    const A = this.actors.get(a)
+    const B = this.actors.get(b)
+    if (!A || !B) return
+    const p = new THREE.Vector3(A.def.at[0], A.def.at[1] + 0.12, A.def.at[2])
+    const q = new THREE.Vector3(B.def.at[0], B.def.at[1] + 0.12, B.def.at[2])
+    const len = p.distanceTo(q)
+    const base = new THREE.Color(color ?? (this.th.dark ? 0x56708a : 0x8a9db0))
+    const mat = new THREE.MeshBasicMaterial({ color: base.clone(), transparent: true, opacity: dash ? 0.4 : 0.85 })
+    this.kit.list.push(mat)
+    const m = new THREE.Mesh(this.kit.g(new THREE.CylinderGeometry(dash ? 0.035 : 0.06, dash ? 0.035 : 0.06, len, 8)), mat)
+    m.position.copy(p).add(q).multiplyScalar(0.5)
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.clone().sub(p).normalize())
+    this.holder.add(m)
+    this.links.push({ a, b, mesh: m, mat, base, hot: 0, dash })
+  }
+
+  private setVisible(a: ActorRt) {
+    const v = !a.hidden
+    a.built.group.visible = v
+    a.label.visible = v
+    if (a.tag) a.tag.visible = v
+    if (a.meter) {
+      a.meter.back.visible = v
+      a.meter.bar.visible = v
+    }
+  }
+
+  private setCam(c: [V3, V3], instant: boolean) {
+    this.curCam = c
+    this.moved = false
+    const l = new THREE.Vector3(...c[1])
+    const off = new THREE.Vector3(...c[0]).sub(l)
+    let fit = Math.max(1, Math.min(1.5, 1.5 / this.camera.aspect))
+    if (this.lesson && c === this.lesson.cam) {
+      let lo = 1e9
+      let hi = -1e9
+      for (const d of this.lesson.actors) {
+        const hw = d.model === 'layer' ? (d.w ?? 4) / 2 : 1.5
+        lo = Math.min(lo, d.at[0] - hw)
+        hi = Math.max(hi, d.at[0] + hw)
+      }
+      const half = Math.max(Math.abs(lo - l.x), Math.abs(hi - l.x)) + 3
+      const th = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect
+      fit = Math.max(1, Math.min(2.6, half / th / off.length()))
+    }
+    const p = off.multiplyScalar(fit).add(l)
+    if (instant) {
+      this.camera.position.copy(p)
+      this.controls.target.copy(l)
+      this.camT = 1
+      this.controls.update()
+      return
+    }
+    this.camA.p.copy(this.camera.position)
+    this.camA.l.copy(this.controls.target)
+    this.camB.p.copy(p)
+    this.camB.l.copy(l)
+    this.camT = 0
+  }
+
+  resetView() {
+    if (this.lesson) this.setCam(this.lesson.cam, false)
+  }
+
+  goto(i: number, animate: boolean) {
+    const l = this.lesson
+    if (!l) return
+    this.resetState()
+    for (const a of persistentActs(l, i)) this.apply(a, true)
+    const s = l.steps[i]
+    if (!s) return
+    if (animate) for (const a of s.acts) this.apply(a, false)
+    else for (const a of s.acts) if (a.k !== 'send') this.apply(a, true)
+    const cam = s.cam ?? this.lastCam(i)
+    this.setCam(cam, !animate)
+  }
+
+  private lastCam(i: number): [V3, V3] {
+    const l = this.lesson!
+    for (let k = i; k >= 0; k--) {
+      const c = l.steps[k].cam
+      if (c) return c
+    }
+    return l.cam
+  }
+
+  private dropPackets() {
+    for (const p of this.packets) {
+      this.scene.remove(p.obj)
+      if (p.label) this.scene.remove(p.label)
+    }
+    this.packets = []
+  }
+
+  private resetState() {
+    this.dropPackets()
+    for (const a of this.actors.values()) {
+      a.hidden = !!a.def.hidden
+      a.dimmed = false
+      a.failed = false
+      a.glowT = 0
+      this.dropTag(a)
+      this.dropMeter(a)
+      this.setVisible(a)
+    }
+    for (const k of this.links) k.hot = 0
+  }
+
+  private dropTag(a: ActorRt) {
+    if (a.tag) {
+      this.holder.remove(a.tag)
+      a.tag = null
+    }
+  }
+
+  private dropMeter(a: ActorRt) {
+    if (a.meter) {
+      this.holder.remove(a.meter.back, a.meter.bar)
+      a.meter = null
+    }
+  }
+
+  private anchor(id: string): THREE.Vector3 {
+    const a = this.actors.get(id)!
+    return new THREE.Vector3(a.def.at[0], a.built.anchor, a.def.at[2])
+  }
+
+  private apply(act: Act, instant: boolean) {
+    switch (act.k) {
+      case 'send':
+        if (!instant) this.spawn(act)
+        break
+      case 'glow': {
+        const a = this.actors.get(act.id)
+        if (!a) break
+        a.glowT = instant ? 0 : 1
+        a.glowC.setHex(act.color ?? a.built.accent)
+        break
+      }
+      case 'ring':
+        if (!instant) this.ripple(act.id, act.color)
+        break
+      case 'dim':
+        this.set(act.id, (a) => (a.dimmed = true))
+        break
+      case 'wake':
+        this.set(act.id, (a) => (a.dimmed = false))
+        break
+      case 'show':
+        this.set(act.id, (a) => {
+          a.hidden = false
+          this.setVisible(a)
+        })
+        break
+      case 'hide':
+        this.set(act.id, (a) => {
+          a.hidden = true
+          this.setVisible(a)
+        })
+        break
+      case 'fail':
+        this.set(act.id, (a) => (a.failed = true))
+        break
+      case 'heal':
+        this.set(act.id, (a) => {
+          a.failed = false
+          a.dimmed = false
+        })
+        break
+      case 'tag':
+        this.set(act.id, (a) => this.setTag(a, act.text, act.color))
+        break
+      case 'untag':
+        this.set(act.id, (a) => this.dropTag(a))
+        break
+      case 'meter':
+        this.set(act.id, (a) => this.setMeter(a, act.v, act.color, instant))
+        break
+    }
+  }
+
+  private set(id: string, fn: (a: ActorRt) => void) {
+    const a = this.actors.get(id)
+    if (a) fn(a)
+  }
+
+  private setTag(a: ActorRt, text: string, color?: string) {
+    this.dropTag(a)
+    const ink = color ?? (this.th.dark ? '#e7edf3' : '#12202c')
+    const s = textSprite(this.kit, text, undefined, ink, this.th.dark ? 'rgba(9,14,20,0.92)' : 'rgba(255,255,255,0.95)', ink, 0.62)
+    const sub = a.def.sub ? 0.5 : 0
+    s.position.set(a.def.at[0], a.def.at[1] + a.built.top + 1.45 + sub, this.labelZ(a.def))
+    s.visible = !a.hidden
+    this.holder.add(s)
+    a.tag = s
+  }
+
+  private setMeter(a: ActorRt, v: number, color: number | undefined, instant: boolean) {
+    const col = new THREE.Color(color ?? 0x4be08a)
+    if (!a.meter) {
+      const W = 1.7
+      const back = new THREE.Mesh(this.kit.g(new THREE.BoxGeometry(W, 0.16, 0.12)), this.kit.b(this.th.dark ? 0x0a1118 : 0xc3ccd6, 0.9))
+      const fillMat = new THREE.MeshBasicMaterial({ color: col })
+      this.kit.list.push(fillMat)
+      const bar = new THREE.Mesh(this.kit.g(new THREE.BoxGeometry(1, 0.2, 0.14)), fillMat)
+      const y = a.def.at[1] + a.built.top + 0.16
+      const z = a.def.model === 'layer' ? this.labelZ(a.def) + 0.3 : a.def.at[2] + 0.2
+      back.position.set(a.def.at[0], y, z)
+      bar.position.set(a.def.at[0] - W / 2, y, z + 0.02)
+      back.renderOrder = 25
+      bar.renderOrder = 26
+      back.visible = !a.hidden
+      bar.visible = !a.hidden
+      this.holder.add(back, bar)
+      a.meter = { back, bar, v: instant ? v : 0, to: v, color: col }
+    }
+    a.meter.to = v
+    a.meter.color.copy(col)
+    if (instant) a.meter.v = v
+    ;(a.meter.bar.material as THREE.MeshBasicMaterial).color.copy(col)
+  }
+
+  private spawn(act: Extract<Act, { k: 'send' }>) {
+    const pts: THREE.Vector3[] = []
+    for (let i = 0; i < act.path.length; i++) {
+      const p = this.anchor(act.path[i])
+      if (i > 0) {
+        const q = pts[pts.length - 1]
+        const mid = q.clone().add(p).multiplyScalar(0.5)
+        mid.y += 0.55 + q.distanceTo(p) * 0.05
+        pts.push(mid)
+      }
+      pts.push(p)
+    }
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.25)
+    const color = new THREE.Color(act.color ?? 0x4aa8ff)
+    const g = new THREE.Group()
+    const mats: THREE.Material[] = []
+    const core = new THREE.MeshBasicMaterial({ color })
+    const halo = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.28, depthWrite: false })
+    mats.push(core, halo)
+    const shape = act.shape ?? 'env'
+    if (shape === 'sphere') {
+      g.add(new THREE.Mesh(this.kit.g(new THREE.SphereGeometry(0.24, 16, 12)), core))
+    } else if (shape === 'box') {
+      g.add(new THREE.Mesh(this.kit.g(new THREE.BoxGeometry(0.62, 0.62, 0.62)), core))
+    } else {
+      g.add(new THREE.Mesh(this.kit.g(new THREE.BoxGeometry(0.62, 0.42, 0.12)), core))
+      const flap = new THREE.Mesh(this.kit.g(new THREE.BoxGeometry(0.64, 0.04, 0.14)), new THREE.MeshBasicMaterial({ color: 0xffffff }))
+      flap.position.set(0, 0.06, 0)
+      mats.push(flap.material as THREE.Material)
+      g.add(flap)
+    }
+    g.add(new THREE.Mesh(this.kit.g(new THREE.SphereGeometry(0.55, 16, 12)), halo))
+    g.visible = false
+    this.scene.add(g)
+    let label: THREE.Sprite | null = null
+    if (act.label) {
+      const hex = `#${color.getHexString()}`
+      label = textSprite(this.kit, act.label, undefined, hex, this.th.dark ? 'rgba(9,14,20,0.9)' : 'rgba(255,255,255,0.95)', hex, 0.52)
+      label.visible = false
+      this.scene.add(label)
+    }
+    for (let i = 0; i + 1 < act.path.length; i++) {
+      const lk = this.links.find((k) => (k.a === act.path[i] && k.b === act.path[i + 1]) || (k.b === act.path[i] && k.a === act.path[i + 1]))
+      if (lk) {
+        lk.hot = 1
+        lk.mat.color.copy(color)
+      }
+    }
+    this.packets.push({
+      obj: g,
+      curve,
+      label,
+      color,
+      t: 0,
+      delay: act.delay ?? 0,
+      dur: act.dur ?? 1.2,
+      lostAt: act.lostAt ?? null,
+      to: act.path[act.path.length - 1],
+      mats,
+      trailAcc: 0,
+    })
+  }
+
+  private ripple(id: string, color?: number) {
+    const a = this.actors.get(id)
+    if (!a) return
+    const r = this.ripples.find((x) => !x.active)
+    if (!r) return
+    r.active = true
+    r.t = 0
+    r.mesh.visible = true
+    r.mesh.position.set(a.def.at[0], a.def.at[1] + 0.06, a.def.at[2])
+    ;(r.mesh.material as THREE.MeshBasicMaterial).color.setHex(color ?? a.built.accent)
+  }
+
+  private burst(p: THREE.Vector3, color: THREE.Color) {
+    const r = this.ripples.find((x) => !x.active)
+    if (!r) return
+    r.active = true
+    r.t = 0
+    r.mesh.visible = true
+    r.mesh.position.set(p.x, Math.max(0.06, p.y - 0.8), p.z)
+    ;(r.mesh.material as THREE.MeshBasicMaterial).color.copy(color)
+  }
+
+  private emitTrail(p: THREE.Vector3, color: THREE.Color) {
+    const i = this.trailHead
+    this.trailHead = (i + 1) % TRAIL
+    this.trailAge[i] = 0
+    this.tmp.position.copy(p)
+    this.tmp.scale.setScalar(1)
+    this.tmp.updateMatrix()
+    this.trail.setMatrixAt(i, this.tmp.matrix)
+    this.trail.setColorAt(i, color)
+  }
+
+  private updateTrail(dt: number) {
+    let any = false
+    for (let i = 0; i < TRAIL; i++) {
+      const age = this.trailAge[i]
+      if (age >= 99) continue
+      this.trailAge[i] = age + dt
+      const k = Math.max(0, 1 - this.trailAge[i] / 0.7)
+      this.trail.getMatrixAt(i, this.tmp.matrix)
+      this.tmp.matrix.decompose(this.tmp.position, this.tmp.quaternion, this.tmp.scale)
+      this.tmp.scale.setScalar(k)
+      this.tmp.updateMatrix()
+      this.trail.setMatrixAt(i, this.tmp.matrix)
+      if (k === 0) this.trailAge[i] = 99
+      any = true
+    }
+    if (any) {
+      this.trail.instanceMatrix.needsUpdate = true
+      if (this.trail.instanceColor) this.trail.instanceColor.needsUpdate = true
+    }
+  }
+
+  private loop() {
+    if (this.disposed) return
+    this.raf = requestAnimationFrame(this.loop)
+    const now = performance.now()
+    const dt = Math.min(0.05, (now - this.last) / 1000)
+    this.last = now
+    this.time += dt
+    this.update(dt)
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  private update(dt: number) {
+    if (this.camT < 1) {
+      this.camT = Math.min(1, this.camT + dt / 1.4)
+      const e = ease(this.camT)
+      this.camera.position.lerpVectors(this.camA.p, this.camB.p, e)
+      this.controls.target.lerpVectors(this.camA.l, this.camB.l, e)
+    }
+    this.controls.update()
+    const k = Math.max(0.85, Math.min(1.7, this.camera.position.distanceTo(this.controls.target) / 24))
+    for (const a of this.actors.values()) {
+      this.grow(a.label, k)
+      if (a.tag) this.grow(a.tag, k)
+      this.updateActor(a, dt)
+    }
+    for (const p of this.packets) if (p.label) this.grow(p.label, k)
+    for (const k of this.links) {
+      const A = this.actors.get(k.a)
+      const B = this.actors.get(k.b)
+      k.mesh.visible = !!A && !!B && !A.hidden && !B.hidden
+      if (k.hot > 0) {
+        k.hot = Math.max(0, k.hot - dt * 0.7)
+        this.colTmp.copy(k.base)
+        k.mat.color.lerp(this.colTmp, 1 - k.hot)
+      }
+    }
+    for (let i = this.packets.length - 1; i >= 0; i--) {
+      const p = this.packets[i]
+      if (this.stepPacket(p, dt)) {
+        this.scene.remove(p.obj)
+        if (p.label) this.scene.remove(p.label)
+        for (const m of p.mats) m.dispose()
+        this.packets.splice(i, 1)
+      }
+    }
+    for (const r of this.ripples) {
+      if (!r.active) continue
+      r.t += dt / 0.9
+      if (r.t >= 1) {
+        r.active = false
+        r.mesh.visible = false
+        continue
+      }
+      const s = 0.6 + r.t * 3
+      r.mesh.scale.set(s, s, s)
+      ;(r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - r.t) * 0.8
+    }
+    this.updateTrail(dt)
+  }
+
+  private grow(s: THREE.Sprite, k: number) {
+    const b = s.userData.bs as [number, number]
+    s.scale.set(b[0] * k, b[1] * k, 1)
+  }
+
+  private updateActor(a: ActorRt, dt: number) {
+    if (a.hidden) return
+    if (a.glowT > 0) a.glowT = Math.max(0, a.glowT - dt / 1.3)
+    for (const s of a.built.spin) s.o.rotation.y += s.s * dt
+    for (const m of a.built.blink) m.emissiveIntensity = 1 + Math.sin(this.time * 7 + m.id * 1.7) * 0.7
+    const pulse = 0.6 + 0.4 * Math.sin(this.time * 6)
+    for (const [m, b] of a.built.base) {
+      this.colTmp.setHex(b.c)
+      if (a.failed) this.colTmp.lerp(RED, 0.55)
+      else if (a.dimmed) this.colTmp.lerp(GRAY, 0.55)
+      m.color.copy(this.colTmp)
+      if (a.failed) {
+        m.emissive.copy(RED)
+        m.emissiveIntensity = 0.45 + 0.4 * pulse
+      } else if (a.glowT > 0) {
+        m.emissive.copy(a.glowC)
+        m.emissiveIntensity = b.ei + 1.6 * a.glowT
+      } else {
+        m.emissive.setHex(b.e)
+        m.emissiveIntensity = b.ei
+      }
+    }
+    if (a.failed && a.def.model !== 'layer') a.built.group.position.x = a.def.at[0] + Math.sin(this.time * 40) * 0.03
+    else a.built.group.position.x = a.def.at[0]
+    if (a.meter) {
+      const mt = a.meter
+      mt.v += (mt.to - mt.v) * Math.min(1, dt * 4)
+      const w = Math.max(0.001, 1.7 * mt.v)
+      mt.bar.scale.x = w
+      mt.bar.position.x = a.def.at[0] - 0.85 + w / 2
+    }
+  }
+
+  private stepPacket(p: PacketRt, dt: number): boolean {
+    if (p.delay > 0) {
+      p.delay -= dt
+      return false
+    }
+    p.t += dt
+    const u = Math.min(1, p.t / p.dur)
+    const lim = p.lostAt ?? 1
+    const uu = Math.min(u, lim)
+    p.obj.visible = true
+    const pos = p.curve.getPointAt(uu)
+    p.obj.position.copy(pos)
+    const tan = p.curve.getTangentAt(uu)
+    p.obj.rotation.y = Math.atan2(tan.x, tan.z) + Math.PI / 2
+    p.obj.scale.setScalar(1 + Math.sin(u * Math.PI) * 0.15)
+    if (p.label) {
+      p.label.visible = true
+      p.label.position.set(pos.x, pos.y + 0.95, pos.z)
+    }
+    p.trailAcc += dt
+    if (p.trailAcc > 0.03) {
+      p.trailAcc = 0
+      this.emitTrail(pos, p.color)
+    }
+    if (p.lostAt !== null && u >= p.lostAt) {
+      this.burst(pos, RED)
+      this.burst(pos, p.color)
+      return true
+    }
+    if (u >= 1) {
+      const a = this.actors.get(p.to)
+      if (a) {
+        a.glowT = 1
+        a.glowC.copy(p.color)
+        this.ripple(p.to, p.color.getHex())
+      }
+      return true
+    }
+    return false
+  }
+
+  dispose() {
+    this.disposed = true
+    cancelAnimationFrame(this.raf)
+    this.controls.dispose()
+    this.kit.disposeAll()
+    this.fixed.disposeAll()
+    this.renderer.dispose()
+  }
+}

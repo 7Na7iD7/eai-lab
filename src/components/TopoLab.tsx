@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { TOPO_FA, addCost, adapterCount, compareTopologies, linkCount, type TopoKind, type TopoParams, type TopoResult } from '../engine/topology'
-import { Topo3D, type TopoView } from '../three/topo3d'
+import { ESB_STAGES, Topo3D, esbStage, type TopoView } from '../three/topo3d'
 
 const COL: Record<TopoKind, string> = { p2p: '#ff7a59', hub: '#ffb020', bus: '#38e1c6' }
 const KINDS: TopoKind[] = ['p2p', 'hub', 'bus']
@@ -15,7 +15,8 @@ const LEVELS: { id: number; title: string; sub: string }[] = [
   { id: 2, title: 'اوج بار', sub: 'گلوگاه واسط' },
   { id: 3, title: 'خرابی', sub: 'نقطه‌ی شکست یگانه' },
   { id: 4, title: 'سیستم جدید', sub: 'هزینه‌ی افزودن' },
-  { id: 5, title: 'جمع‌بندی', sub: 'رادار و آزمون' },
+  { id: 5, title: 'درون میان‌افزار', sub: 'سه وظیفه و Persist' },
+  { id: 6, title: 'جمع‌بندی', sub: 'رادار و آزمون' },
 ]
 
 const QUIZ: { q: string; o: string[]; a: number; why: string }[] = [
@@ -146,6 +147,8 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
   const [fresh, setFresh] = useState(0)
   const [failT, setFailT] = useState(0.3)
   const [auto, setAuto] = useState(true)
+  const [esbT, setEsbT] = useState(0)
+  const [esbPlay, setEsbPlay] = useState(true)
   const [focus, setFocus] = useState<TopoKind | null>(null)
   const [ans, setAns] = useState<Record<number, number>>({})
   const cv = useRef<HTMLCanvasElement>(null)
@@ -166,6 +169,20 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
   }, [level, auto])
+
+  useEffect(() => {
+    if (level !== 5 || !esbPlay) return
+    let raf = 0
+    let last = performance.now()
+    const tick = (now: number) => {
+      const dt = (now - last) / 1000
+      last = now
+      setEsbT((x) => (x + dt / 14) % 1)
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [level, esbPlay])
 
   const util = useMemo<Record<TopoKind, number>>(
     () => ({
@@ -198,9 +215,10 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
       heat: level === 2 ? util : { p2p: 0, hub: 0, bus: 0 },
       failT: level === 3 ? failT : null,
       focus,
+      esb: level === 5 ? esbT : null,
     }
     scene.current?.set(v)
-  }, [p, fresh, level, failT, util, focus, theme])
+  }, [p, fresh, level, failT, util, focus, theme, esbT])
 
   useEffect(() => {
     if (level !== 4) setFresh(0)
@@ -227,7 +245,7 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
       </div>
 
       <div className="topo-main">
-        <div className="topo-stage">
+        <div className={`topo-stage ${level === 5 ? 'esb' : ''}`}>
           <canvas ref={cv} className="topo-canvas" />
           <div className="topo-titles">
             {KINDS.map((k) => (
@@ -328,7 +346,39 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
           )}
           {level === 5 && (
             <div className="card">
-              <h3>سطح ۵ · جمع‌بندی</h3>
+              <h3>سطح ۵ · درون میان‌افزار</h3>
+              <div className="note" style={{ marginBottom: 8 }}>
+                سناریوی «پرداخت و نهایی‌سازی سفارش»: یک پیام JSON باید هم‌زمان به چهار مقصد برسد و انبار قدیمی (Oracle) خاموش است.
+              </div>
+              <div className="esb-steps">
+                {ESB_STAGES.map((n, i) => (
+                  <div key={n} className={esbStage(esbT) === i ? 'on' : esbStage(esbT) > i ? 'done' : ''}>
+                    <i>{i + 1}</i>
+                    <span>{n}</span>
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 8, margin: '8px 0' }}>
+                <button className="btn" onClick={() => setEsbPlay(!esbPlay)}>
+                  {esbPlay ? 'توقف' : 'پخش'}
+                </button>
+                <input type="range" min={0} max={0.999} step={0.001} value={esbT} onChange={(e) => (setEsbPlay(false), setEsbT(Number(e.target.value)))} style={{ flex: 1 }} />
+              </div>
+              <div className="note">
+                {[
+                  'برنامه‌ی پرداخت فقط با میان‌افزار حرف می‌زند، نه با چهار سیستم.',
+                  'Security & Authentication: هویت فرستنده و مجوز او بررسی می‌شود.',
+                  'Message Transformation: JSON به قالب مقصد (مثلاً XML) تبدیل می‌شود.',
+                  'Message Routing: میان‌افزار می‌داند پیام به کدام مقصدها برود.',
+                  'پیام هم‌زمان به SMS، فاکتور و بسته‌بندی می‌رسد.',
+                  'مقصد خاموش است؛ پیام در صف ذخیره می‌ماند (Persist) و با تلاش مجدد تحویل می‌شود. هیچ پیامی گم نمی‌شود.',
+                ][esbStage(esbT)]}
+              </div>
+            </div>
+          )}
+          {level === 6 && (
+            <div className="card">
+              <h3>سطح ۶ · جمع‌بندی</h3>
               <Radar res={res} />
               <div className="legend">
                 {KINDS.map((k) => (
@@ -343,7 +393,7 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
         </div>
       </div>
 
-      {level === 5 && (
+      {level === 6 && (
         <div className="cards" style={{ gridTemplateColumns: '1.3fr 1fr', marginTop: 12 }}>
           <div className="card">
             <table className="tbl">

@@ -1,5 +1,9 @@
 import * as THREE from 'three'
 import type { TopoKind } from '../engine/topology'
+import { Kit, THEMES, type Theme } from './kit'
+import { buildModel, type Built } from './lessons/models'
+import { textSprite } from './lessons/stage'
+import type { ActorDef } from './lessons/types'
 
 export interface TopoView {
   n: number
@@ -8,10 +12,23 @@ export interface TopoView {
   heat: Record<TopoKind, number>
   failT: number | null
   focus: TopoKind | null
+  esb: number | null
+}
+
+export const ESB_STAGES = ['ارسال پیام', 'امنیت و احراز هویت', 'تبدیل قالب', 'مسیریابی', 'پخش به مقصدها', 'ذخیره و تلاش مجدد']
+
+export function esbStage(phase: number): number {
+  if (phase < 0.14) return 0
+  if (phase < 0.3) return 1
+  if (phase < 0.46) return 2
+  if (phase < 0.58) return 3
+  if (phase < 0.8) return 4
+  return 5
 }
 
 const KINDS: TopoKind[] = ['p2p', 'hub', 'bus']
 const COL: Record<TopoKind, number> = { p2p: 0xff7a59, hub: 0xffb020, bus: 0x38e1c6 }
+const NAME: Record<TopoKind, string> = { p2p: 'نقطه‌به‌نقطه', hub: 'هاب و پره', bus: 'باس پیام' }
 const DEAD = 0xff4d5e
 const FRESH = 0xffffff
 const X: Record<TopoKind, number> = { p2p: 15, hub: 0, bus: -15 }
@@ -27,16 +44,45 @@ interface Pk {
 
 interface Island {
   group: THREE.Group
-  nodes: THREE.Mesh[]
-  center: THREE.Mesh[]
+  nodes: Built[]
+  center: Built[]
   links: THREE.LineSegments | null
-  pairs: [number, number][]
   pk: Pk[]
+}
+
+interface EsbActor {
+  b: Built
+  def: ActorDef
 }
 
 function ang(i: number, n: number) {
   const a = (i / n) * Math.PI * 2 - Math.PI / 2
   return new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R)
+}
+
+const WHITE = new THREE.Color(0xffffff)
+
+function tint(b: Built, c: THREE.Color | null, ei: number, mix = 0) {
+  const tmp = new THREE.Color()
+  for (const [m, base] of b.base) {
+    tmp.setHex(base.c)
+    if (c && mix > 0) tmp.lerp(c, mix)
+    m.color.copy(tmp)
+    if (c) {
+      m.emissive.copy(c)
+      m.emissiveIntensity = ei
+    } else {
+      m.emissive.setHex(base.e)
+      m.emissiveIntensity = base.ei
+    }
+  }
+}
+
+function lerp3(a: THREE.Vector3, b: THREE.Vector3, t: number, lift: number, out: THREE.Vector3) {
+  const u = Math.max(0, Math.min(1, t))
+  out.lerpVectors(a, b, u)
+  out.y += Math.sin(u * Math.PI) * lift
+  return out
 }
 
 export class Topo3D {
@@ -45,7 +91,7 @@ export class Topo3D {
   private camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200)
   private islands = {} as Record<TopoKind, Island>
   private dots: Record<TopoKind, THREE.InstancedMesh>
-  private view: TopoView = { n: 8, fresh: 0, rate: 80, heat: { p2p: 0, hub: 0, bus: 0 }, failT: null, focus: null }
+  private view: TopoView = { n: 8, fresh: 0, rate: 80, heat: { p2p: 0, hub: 0, bus: 0 }, failT: null, focus: null, esb: null }
   private builtN = -1
   private builtFresh = -1
   private raf = 0
@@ -55,16 +101,43 @@ export class Topo3D {
   private my = 0
   private disposed = false
   private tmp = new THREE.Object3D()
-  private dark: boolean
+  private th: Theme
+  private kit: Kit
+  private fixed: Kit
+  private esbKit: Kit
+  private esbGroup = new THREE.Group()
+  private esb: Record<string, EsbActor> = {}
+  private esbDots: THREE.Mesh[] = []
+  private esbLabels: THREE.Sprite[] = []
+  private camBase = { y: 24, z: 22 }
+  private look = new THREE.Vector3(0, 0, 0)
 
   constructor(private canvas: HTMLCanvasElement, theme: 'dark' | 'light') {
-    this.dark = theme === 'dark'
+    this.th = THEMES[theme]
+    const dark = this.th.dark
+    this.kit = new Kit(this.th)
+    this.fixed = new Kit(this.th)
+    this.esbKit = new Kit(this.th)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
     this.renderer.setClearColor(0x000000, 0)
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
-    this.scene.add(new THREE.AmbientLight(0xffffff, this.dark ? 0.55 : 0.9))
-    const d = new THREE.DirectionalLight(0xffffff, 1.1)
-    d.position.set(6, 14, 8)
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = dark ? 1.25 : 1
+    this.scene.add(new THREE.HemisphereLight(dark ? 0xb4cbe6 : 0xffffff, dark ? 0x26354a : 0xb9c5d1, dark ? 1.4 : 1.1))
+    const d = new THREE.DirectionalLight(0xffffff, dark ? 2 : 1.8)
+    d.position.set(10, 24, 14)
+    d.castShadow = true
+    d.shadow.mapSize.set(2048, 2048)
+    const sc = d.shadow.camera
+    sc.left = -34
+    sc.right = 34
+    sc.top = 22
+    sc.bottom = -22
+    sc.near = 1
+    sc.far = 70
+    d.shadow.bias = -0.0005
     this.scene.add(d)
     this.dots = {} as Record<TopoKind, THREE.InstancedMesh>
     for (const k of KINDS) {
@@ -72,23 +145,31 @@ export class Topo3D {
       g.position.x = X[k]
       this.scene.add(g)
       const disc = new THREE.Mesh(
-        new THREE.CylinderGeometry(R + 2.2, R + 2.2, 0.25, 64),
-        new THREE.MeshStandardMaterial({ color: this.dark ? 0x142230 : 0xdfe8f1, roughness: 0.8, transparent: true, opacity: 0.85 }),
+        this.fixed.g(new THREE.CylinderGeometry(R + 2.2, R + 2.2, 0.25, 72)),
+        this.fixed.m(dark ? 0x1b2a3b : 0xdfe8f1, { rough: 0.85, metal: 0 }),
       )
       disc.position.y = -0.7
+      disc.receiveShadow = true
       g.add(disc)
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(R + 2.2, 0.06, 8, 96), new THREE.MeshBasicMaterial({ color: COL[k] }))
+      const ring = new THREE.Mesh(this.fixed.g(new THREE.TorusGeometry(R + 2.2, 0.07, 8, 96)), this.fixed.b(COL[k], 1))
       ring.rotation.x = Math.PI / 2
       ring.position.y = -0.55
       g.add(ring)
-      const im = new THREE.InstancedMesh(new THREE.SphereGeometry(0.2, 10, 10), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAXP)
+      const lab = textSprite(this.fixed, NAME[k], undefined, `#${COL[k].toString(16).padStart(6, '0')}`, this.th.labelBg, this.th.labelSub, 0.95)
+      lab.position.set(0, 0.3, R + 3.9)
+      g.add(lab)
+      const im = new THREE.InstancedMesh(this.fixed.g(new THREE.SphereGeometry(0.2, 10, 10)), this.fixed.b(0xffffff, 1), MAXP)
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAXP * 3), 3)
       im.count = 0
+      im.frustumCulled = false
       g.add(im)
       this.dots[k] = im
-      this.islands[k] = { group: g, nodes: [], center: [], links: null, pairs: [], pk: [] }
+      this.islands[k] = { group: g, nodes: [], center: [], links: null, pk: [] }
     }
+    this.buildEsb()
+    this.scene.add(this.esbGroup)
+    this.esbGroup.visible = false
     this.camera.position.set(0, 22, 20)
     this.camera.lookAt(0, 0, 0)
     canvas.addEventListener('pointermove', this.onMove)
@@ -114,17 +195,12 @@ export class Topo3D {
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
     const need = 50 / (w / h)
-    this.camera.position.y = Math.max(24, need * 1.0)
-    this.camera.position.z = Math.max(22, need * 0.9)
+    this.camBase = { y: Math.max(24, need * 1.0), z: Math.max(22, need * 0.9) }
     this.camera.updateProjectionMatrix()
   }
 
   private clear(isl: Island) {
-    for (const m of [...isl.nodes, ...isl.center]) {
-      isl.group.remove(m)
-      m.geometry.dispose()
-      ;(m.material as THREE.Material).dispose()
-    }
+    for (const b of [...isl.nodes, ...isl.center]) isl.group.remove(b.group)
     if (isl.links) {
       isl.group.remove(isl.links)
       isl.links.geometry.dispose()
@@ -135,13 +211,21 @@ export class Topo3D {
     isl.links = null
   }
 
+  private model(model: ActorDef['model'], x: number, z: number, scale: number, color: number, yaw = 0): Built {
+    const b = buildModel({ id: 'n', model, at: [x, 0, z], label: '', scale, color, yaw }, this.kit)
+    b.group.userData.s = scale
+    return b
+  }
+
   private rebuild() {
     const { n, fresh } = this.view
     this.builtN = n
     this.builtFresh = fresh
+    for (const k of KINDS) this.clear(this.islands[k])
+    this.kit.disposeAll()
+    this.kit = new Kit(this.th)
     for (const k of KINDS) {
       const isl = this.islands[k]
-      this.clear(isl)
       const pts: THREE.Vector3[] = []
       const cols: number[] = []
       const c = new THREE.Color()
@@ -151,43 +235,67 @@ export class Topo3D {
         cols.push(c.r, c.g, c.b, c.r, c.g, c.b)
       }
       const isFresh = (i: number) => i >= n - fresh
-      isl.pairs = []
       const pos = Array.from({ length: n }, (_, i) => ang(i, n))
       for (let i = 0; i < n; i++) {
-        const m = new THREE.Mesh(
-          new THREE.SphereGeometry(0.5, 20, 20),
-          new THREE.MeshStandardMaterial({ color: isFresh(i) ? FRESH : COL[k], emissive: isFresh(i) ? FRESH : COL[k], emissiveIntensity: 0.35, roughness: 0.4 }),
-        )
-        m.position.copy(pos[i])
-        isl.group.add(m)
-        isl.nodes.push(m)
+        const yaw = Math.atan2(-pos[i].x, -pos[i].z)
+        const b = this.model(i % 3 === 2 ? 'server' : 'client', pos[i].x, pos[i].z, i % 3 === 2 ? 0.45 : 0.5, COL[k], yaw)
+        isl.group.add(b.group)
+        isl.nodes.push(b)
       }
       if (k === 'p2p') {
-        for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-          push(pos[i], pos[j], isFresh(i) || isFresh(j), 0.55)
-          isl.pairs.push([i, j])
-        }
+        for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) push(pos[i].clone().setY(0.35), pos[j].clone().setY(0.35), isFresh(i) || isFresh(j), 0.55)
       } else if (k === 'hub') {
-        const h = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.4, 1.8), new THREE.MeshStandardMaterial({ color: COL.hub, emissive: COL.hub, emissiveIntensity: 0.5, roughness: 0.35 }))
-        isl.group.add(h)
+        const h = this.model('router', 0, 0, 1.5, COL.hub)
+        isl.group.add(h.group)
         isl.center.push(h)
-        for (let i = 0; i < n; i++) push(pos[i], new THREE.Vector3(0, 0, 0), isFresh(i), 0.8)
+        for (let i = 0; i < n; i++) push(pos[i].clone().setY(0.35), new THREE.Vector3(0, 0.35, 0), isFresh(i), 0.8)
       } else {
         const bp = [0, 1, 2].map((i) => ang(i, 3).multiplyScalar(0.42))
         bp.forEach((p) => {
-          const b = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 1, 24), new THREE.MeshStandardMaterial({ color: COL.bus, emissive: COL.bus, emissiveIntensity: 0.5, roughness: 0.35 }))
-          b.position.copy(p)
-          isl.group.add(b)
+          const b = this.model('orb', p.x, p.z, 0.55, COL.bus)
+          isl.group.add(b.group)
           isl.center.push(b)
         })
-        for (let i = 0; i < 3; i++) push(bp[i], bp[(i + 1) % 3], false, 0.9)
-        for (let i = 0; i < n; i++) push(pos[i], bp[i % 3], isFresh(i), 0.8)
+        for (let i = 0; i < 3; i++) push(bp[i].clone().setY(0.35), bp[(i + 1) % 3].clone().setY(0.35), false, 0.9)
+        for (let i = 0; i < n; i++) push(pos[i].clone().setY(0.35), bp[i % 3].clone().setY(0.35), isFresh(i), 0.8)
       }
       const g = new THREE.BufferGeometry().setFromPoints(pts)
       g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3))
       isl.links = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: k === 'p2p' ? 0.75 : 0.95 }))
       isl.group.add(isl.links)
       isl.pk = []
+    }
+  }
+
+  private esbAct(id: string, model: ActorDef['model'], at: [number, number, number], label: string, o: Partial<ActorDef> = {}) {
+    const def: ActorDef = { id, model, at, label, ...o }
+    const b = buildModel(def, this.esbKit)
+    this.esbGroup.add(b.group)
+    const dd = def.d ?? 2
+    const lab = textSprite(this.esbKit, label, def.sub, this.th.labelInk, this.th.labelBg, this.th.labelSub, 0.85)
+    const front = model === 'layer'
+    lab.position.set(at[0] + (front ? (def.w ?? 4) / 2 + 2.3 : 0), at[1] + (front ? 0.2 : b.top + 0.75 + (def.sub ? 0.25 : 0)), at[2] + (front ? 0 : 0) + (front ? 0 : 0) * dd)
+    this.esbGroup.add(lab)
+    this.esbLabels.push(lab)
+    this.esb[id] = { b, def }
+  }
+
+  private buildEsb() {
+    const A = this.esbAct.bind(this)
+    A('src', 'client', [-13, 0, 0], 'پرداخت', { sub: 'API · JSON', scale: 0.8, color: 0x4aa8ff, yaw: Math.PI / 2 })
+    A('sec', 'layer', [-3, 0.8, 0], 'امنیت و احراز هویت', { w: 5, d: 5, h: 0.3, color: 0xff7a59 })
+    A('trf', 'layer', [-3, 2.6, 0], 'تبدیل قالب', { w: 5, d: 5, h: 0.3, color: 0xffb020 })
+    A('rte', 'layer', [-3, 4.4, 0], 'مسیریابی پیام', { w: 5, d: 5, h: 0.3, color: 0x38e1c6 })
+    A('d1', 'db', [11, 0, -7.5], 'انبار', { sub: 'Oracle قدیمی', scale: 0.7, color: 0xff4d5e })
+    A('d2', 'cloud', [11, 0, -2.5], 'SMS ابری', { scale: 0.8 })
+    A('d3', 'server', [11, 0, 2.5], 'فاکتور', { sub: 'SAP', scale: 0.75 })
+    A('d4', 'building', [11, 0, 7.5], 'اعلان بسته‌بندی', { scale: 0.6, color: 0x4be08a })
+    A('q', 'queue', [6.5, 0, -9], 'صف Persist', { scale: 0.8 })
+    for (let i = 0; i < 5; i++) {
+      const m = new THREE.Mesh(this.esbKit.g(new THREE.SphereGeometry(0.3, 16, 12)), new THREE.MeshBasicMaterial({ color: 0x4aa8ff }))
+      m.visible = false
+      this.esbGroup.add(m)
+      this.esbDots.push(m)
     }
   }
 
@@ -201,6 +309,66 @@ export class Topo3D {
     return out.lerpVectors(mid2, B, (p.u - 0.5) * 2)
   }
 
+  private updateEsb(phase: number, t: number) {
+    const st = esbStage(phase)
+    const pulse = 0.6 + 0.4 * Math.sin(t * 7)
+    const glow = (id: string, on: boolean, c: number) => tint(this.esb[id].b, on ? new THREE.Color(c) : null, on ? 0.5 + pulse * 0.8 : 0, on ? 0.25 : 0)
+    glow('src', st === 0, 0x4aa8ff)
+    glow('sec', st === 1, 0xff7a59)
+    glow('trf', st === 2, 0xffb020)
+    glow('rte', st === 3, 0x38e1c6)
+    const delivered = st >= 4
+    glow('d2', delivered && phase > 0.7, 0x4be08a)
+    glow('d3', delivered && phase > 0.72, 0x4be08a)
+    glow('d4', delivered && phase > 0.74, 0x4be08a)
+    tint(this.esb.d1.b, delivered ? new THREE.Color(DEAD) : null, 0.5 + pulse * 0.6, delivered ? 0.55 : 0)
+    glow('q', st === 5, 0xffb020)
+    const v = new THREE.Vector3()
+    const src = new THREE.Vector3(-11.4, 1.3, 0)
+    const sec = new THREE.Vector3(-3, 1.45, 0)
+    const trf = new THREE.Vector3(-3, 3.25, 0)
+    const rte = new THREE.Vector3(-3, 5.05, 0)
+    const dest = ['d1', 'd2', 'd3', 'd4'].map((id) => new THREE.Vector3(this.esb[id].def.at[0] - 1.6, 1.2, this.esb[id].def.at[2]))
+    const q = new THREE.Vector3(6.5, 1.1, -9)
+    const dots = this.esbDots
+    for (const d of dots) d.visible = false
+    const blue = new THREE.Color(0x4aa8ff)
+    const amber = new THREE.Color(0xffb020)
+    const set = (i: number, p: THREE.Vector3, c: THREE.Color, s = 1) => {
+      const d = dots[i]
+      d.visible = true
+      d.position.copy(p)
+      d.scale.setScalar(s)
+      ;(d.material as THREE.MeshBasicMaterial).color.copy(c)
+    }
+    const seg = (a: number, b: number) => (phase - a) / (b - a)
+    if (phase < 0.14) set(0, lerp3(src, sec, seg(0, 0.14), 0.8, v), blue)
+    else if (phase < 0.3) set(0, lerp3(sec, trf, seg(0.14, 0.3), 0, v), blue, 1 + Math.sin(seg(0.14, 0.3) * Math.PI) * 0.3)
+    else if (phase < 0.46) set(0, lerp3(trf, rte, seg(0.3, 0.46), 0, v), blue.clone().lerp(amber, seg(0.3, 0.46)))
+    else if (phase < 0.58) set(0, rte, amber, 1 + Math.sin(seg(0.46, 0.58) * Math.PI * 4) * 0.2)
+    else {
+      const u = Math.min(1, seg(0.58, 0.8))
+      for (let i = 0; i < 4; i++) {
+        const stop = i === 0 ? 0.62 : 1
+        const target = i === 0 ? lerp3(dest[0], q, 0, 0, new THREE.Vector3()).clone() : dest[i]
+        const end = i === 0 ? q : target
+        const a = lerp3(rte, end, u * stop > 1 ? 1 : u, 1.2, new THREE.Vector3())
+        set(i, a, amber)
+      }
+      if (phase >= 0.8) {
+        const b = (phase - 0.8) / 0.2
+        const bounce = Math.abs(Math.sin(b * Math.PI * 3))
+        const a = lerp3(q, dest[0], bounce, 0.6, new THREE.Vector3())
+        for (let i = 1; i < 4; i++) dots[i].visible = false
+        set(0, a, new THREE.Color(DEAD), 1)
+        dots[4].visible = true
+        dots[4].position.copy(q).setY(1.6)
+        dots[4].scale.setScalar(0.7 + pulse * 0.2)
+        ;(dots[4].material as THREE.MeshBasicMaterial).color.set(0xffb020)
+      }
+    }
+  }
+
   private loop = () => {
     if (this.disposed) return
     this.raf = requestAnimationFrame(this.loop)
@@ -209,16 +377,31 @@ export class Topo3D {
     this.last = now
     const t = (now - this.t0) / 1000
     const v = this.view
+    const esbOn = v.esb !== null
+    this.esbGroup.visible = esbOn
+    for (const k of KINDS) this.islands[k].group.visible = !esbOn
+    this.dotsVisible(!esbOn)
+    const cam = this.camera
+    cam.position.x += ((esbOn ? this.mx * 1.2 : this.mx * 4) - cam.position.x) * 0.04
+    const ty = esbOn ? this.camBase.y * 0.58 : this.camBase.y
+    const tz = esbOn ? this.camBase.z * 0.9 : this.camBase.z
+    cam.position.y += (ty - cam.position.y) * 0.06
+    cam.position.z += (tz - cam.position.z) * 0.06
+    const tl = esbOn ? 2 : 0
+    this.look.y += (tl - this.look.y) * 0.06
+    cam.lookAt(this.look)
+    if (esbOn) {
+      this.updateEsb(v.esb as number, t)
+      this.renderer.render(this.scene, this.camera)
+      return
+    }
     const failing = v.failT !== null && v.failT >= 0.4 && v.failT < 0.6
     const pulse = 0.5 + 0.5 * Math.sin(t * 6)
-    const cam = this.camera
-    cam.position.x += (this.mx * 4 - cam.position.x) * 0.04
-    cam.lookAt(0, 0, 0)
     for (const k of KINDS) {
       const isl = this.islands[k]
       const n = isl.nodes.length
       if (n < 2) continue
-      const pos = isl.nodes.map((m) => m.position)
+      const pos = isl.nodes.map((b) => b.group.position)
       const bp = [0, 1, 2].map((i) => ang(i, 3).multiplyScalar(0.42))
       const heat = Math.min(1, v.heat[k])
       const hc = new THREE.Color(COL[k]).lerp(new THREE.Color(DEAD), heat)
@@ -227,23 +410,21 @@ export class Topo3D {
       const target = Math.min(MAXP, Math.max(6, Math.round(v.rate / (k === 'p2p' ? 6 : 5))))
       while (isl.pk.length < target) isl.pk.push({ a: Math.floor(Math.random() * n), b: Math.floor(Math.random() * n), u: Math.random(), v: 0.25 + Math.random() * 0.4 })
       isl.pk.length = target
-      isl.center.forEach((m, i) => {
-        const dead = failing && ((k === 'hub') || (k === 'bus' && i === 0))
-        const mat = m.material as THREE.MeshStandardMaterial
-        mat.color.set(dead ? DEAD : hc)
-        mat.emissive.set(dead ? DEAD : hc)
-        mat.emissiveIntensity = dead ? 0.4 + pulse * 0.8 : 0.4 + heat * 0.9 * pulse
-        const s = 1 + (k === 'hub' ? heat * 0.35 : heat * 0.2) * pulse
-        m.scale.set(s, 1, s)
+      isl.center.forEach((b, i) => {
+        const dead = failing && (k === 'hub' || (k === 'bus' && i === 0))
+        tint(b, dead ? new THREE.Color(DEAD) : hc, dead ? 0.4 + pulse * 0.8 : 0.15 + heat * 0.9 * pulse, dead ? 0.6 : 0.3 + heat * 0.4)
+        const base = b.group.userData.s as number
+        const s = base * (1 + (k === 'hub' ? heat * 0.2 : heat * 0.12) * pulse)
+        b.group.scale.setScalar(s)
       })
-      isl.nodes.forEach((m, i) => {
+      isl.nodes.forEach((b, i) => {
         const dead = failing && k === 'p2p' && i === 0
         const fr = i >= n - v.fresh
-        const mat = m.material as THREE.MeshStandardMaterial
-        mat.color.set(dead ? DEAD : fr ? FRESH : COL[k])
-        mat.emissive.set(dead ? DEAD : fr ? FRESH : COL[k])
-        mat.emissiveIntensity = dead ? 0.5 + pulse : fr ? 0.5 + pulse * 0.6 : 0.3
-        m.scale.setScalar(dead ? 1 + pulse * 0.25 : fr ? 1.15 : 1)
+        const base = b.group.userData.s as number
+        if (dead) tint(b, new THREE.Color(DEAD), 0.5 + pulse, 0.6)
+        else if (fr) tint(b, WHITE, 0.4 + pulse * 0.4, 0.2)
+        else tint(b, new THREE.Color(COL[k]), 0.08, 0.12)
+        b.group.scale.setScalar(dead ? base * (1 + pulse * 0.2) : fr ? base * 1.15 : base)
       })
       const im = this.dots[k]
       const col = new THREE.Color()
@@ -270,7 +451,7 @@ export class Topo3D {
           this.route(k, p, pos, bp, p3)
         }
         this.tmp.position.copy(p3)
-        this.tmp.position.y += 0.05
+        this.tmp.position.y += 0.4
         this.tmp.scale.setScalar(toDead && p.u > 0.5 ? 1.3 : 1)
         this.tmp.updateMatrix()
         im.setMatrixAt(c, this.tmp.matrix)
@@ -284,11 +465,18 @@ export class Topo3D {
     this.renderer.render(this.scene, this.camera)
   }
 
+  private dotsVisible(v: boolean) {
+    for (const k of KINDS) this.dots[k].visible = v
+  }
+
   dispose() {
     this.disposed = true
     cancelAnimationFrame(this.raf)
     this.canvas.removeEventListener('pointermove', this.onMove)
     for (const k of KINDS) this.clear(this.islands[k])
+    this.kit.disposeAll()
+    this.fixed.disposeAll()
+    this.esbKit.disposeAll()
     this.renderer.dispose()
   }
 }

@@ -12,6 +12,7 @@ import Insights from './components/Insights'
 import Timeline from './components/Timeline'
 import Palette from './components/Palette'
 import TopoLab from './components/TopoLab'
+import Lessons3D from './components/Lessons3D'
 import Prover from './components/Prover'
 
 const Network3D = lazy(() => import('./components/Network3D'))
@@ -20,6 +21,7 @@ const TABS: [Tab, string][] = [
   ['studio', 'استودیو'],
   ['city', 'شهر سه‌بعدی'],
   ['topo', 'مقایسه‌ی معماری'],
+  ['lessons', 'آزمایشگاه مفاهیم'],
   ['prove', 'Chaos Prover'],
 ]
 
@@ -167,6 +169,16 @@ export default function App() {
     return extra || undefined
   }
 
+  const LESSON_OF: Record<string, string> = { direct: 'rpc', fire: 'hohpe', queue: 'hohpe', exact: 'sockets', vip: 'cascade', split: 'saga', hospital: 'hospital', poison: 'cascade', storm: 'cascade', free: 'cs' }
+  const openLesson = (id: string) => {
+    try {
+      localStorage.setItem('eai-lesson', id)
+    } catch {
+      return
+    } finally {
+      setTab('lessons')
+    }
+  }
   const sc = scenarioById(sid)
   const showSide = tab === 'studio' || tab === 'city'
 
@@ -215,6 +227,9 @@ export default function App() {
                 <div className="ph">{sc.title}</div>
                 <div className="pad">
                   <div>{sc.brief}</div>
+                  <button className="btn ghost" style={{ marginTop: 8 }} onClick={() => openLesson(LESSON_OF[sc.id] ?? 'cs')}>
+                    درس سه‌بعدی مرتبط با این سناریو
+                  </button>
                   <ul className="learn">
                     {sc.learn.map((l, i) => (
                       <li key={i}>{l}</li>
@@ -258,6 +273,7 @@ export default function App() {
               </Suspense>
             )}
             {tab === 'topo' && <TopoLab theme={theme} />}
+            {tab === 'lessons' && <Lessons3D theme={theme} />}
             {tab === 'prove' && <Prover graph={graph} onReplay={replay} onAdopt={adopt} trigger={proveTick} />}
           </div>
           {showSide && (

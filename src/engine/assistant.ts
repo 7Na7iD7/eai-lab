@@ -1,7 +1,7 @@
 import type { Graph } from './types'
 import { SCENARIOS } from './scenarios'
 
-export type Tab = 'studio' | 'city' | 'topo' | 'prove'
+export type Tab = 'studio' | 'city' | 'topo' | 'lessons' | 'prove'
 
 export type Action =
   | { type: 'scenario'; id: string }
@@ -147,6 +147,9 @@ export function understand(input: string, g: Graph): Understood {
   if (/سه ?بعدی|شهر|3d/.test(t)) {
     actions.push({ type: 'tab', tab: 'city' })
     say.push('نمای سه‌بعدی شهر سازمانی باز شد.')
+  } else if (/جزوه|مفاهیم|rpc|corba|سوکت|tcp|udp|saga|ساگا|stub|استاب|اشتراک فایل/i.test(t) && !actions.some((a) => a.type === 'scenario')) {
+    actions.push({ type: 'tab', tab: 'lessons' })
+    say.push('آزمایشگاه مفاهیم جزوه باز شد.')
   } else if (/مقایسه|توپولوژی|هاب|باس/.test(t) && !actions.some((a) => a.type === 'scenario')) {
     actions.push({ type: 'tab', tab: 'topo' })
     say.push('مقایسه‌ی توپولوژی‌ها باز شد.')

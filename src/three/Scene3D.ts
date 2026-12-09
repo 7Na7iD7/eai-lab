@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
+import { World } from './world'
 import type { GPUKit, Fx, Post } from './gpu'
 import { Fx3D } from './fx'
 import { buildCues, cuesBetween, type Cue } from './cues'
@@ -112,12 +112,7 @@ export class Scene3D {
   private arcCache = new Map<string, Curve>()
   private edgeMats: THREE.Material[] = []
   private uTime = { value: 0 }
-  private floorMat: THREE.MeshBasicMaterial
-  private floor: THREE.Mesh
-  private grid: THREE.GridHelper
-  private reflector: Reflector | null = null
-  private hemi: THREE.HemisphereLight
-  private sun: THREE.DirectionalLight
+  private world: World
   private msgMesh: THREE.InstancedMesh
   private dotMesh: THREE.InstancedMesh
   private burstMesh: THREE.InstancedMesh
@@ -186,7 +181,6 @@ export class Scene3D {
     this.kit = new Kit(this.th)
     this.renderer = (gpu ? gpu.renderer : new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })) as unknown as THREE.WebGLRenderer
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, TIER_PR[2]))
-    this.renderer.toneMapping = THREE.NoToneMapping
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 400)
     this.camera.position.set(0, 26, 34)
     this.controls = new OrbitControls(this.camera, canvas)
@@ -199,24 +193,16 @@ export class Scene3D {
     this.controls.addEventListener('start', this.onControlStart)
     this.controls.addEventListener('change', this.onControlChange)
 
-    this.scene.background = new THREE.Color(this.th.bg)
-    this.scene.fog = new THREE.Fog(this.th.fog, 70, 190)
-    this.hemi = new THREE.HemisphereLight(0xbfd8ff, 0x1a222d, 1)
-    this.sun = new THREE.DirectionalLight(0xffffff, 1.2)
-    this.sun.position.set(24, 44, 18)
-    this.scene.add(this.hemi, this.sun)
-
-    this.floorMat = new THREE.MeshBasicMaterial({ color: this.th.floor, transparent: true, opacity: 1 })
-    this.floor = new THREE.Mesh(new THREE.PlaneGeometry(240, 160), this.floorMat)
-    this.floor.rotation.x = -Math.PI / 2
-    this.scene.add(this.floor)
-    this.grid = new THREE.GridHelper(240, 120, this.th.grid, this.th.grid)
-    this.grid.position.y = 0.01
-    const gm = this.grid.material as THREE.LineBasicMaterial
-    gm.transparent = true
-    gm.opacity = 0.3
-    gm.depthWrite = false
-    this.scene.add(this.grid)
+    this.scene.background = null
+    this.scene.fog = new THREE.Fog(0xcfe0ee, 90, 260)
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 0.95
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.world = new World(this.scene, gpu ? null : this.renderer, (e) => {
+      this.renderer.toneMappingExposure = e
+    })
+    this.world.setHour(theme === 'dark' ? 21.5 : 13)
     this.scene.add(this.graphGroup)
 
     const env = new THREE.BoxGeometry(0.46, 0.07, 0.62)
@@ -350,17 +336,19 @@ export class Scene3D {
     if (theme === this.theme) return
     this.theme = theme
     this.th = THEMES[theme]
-    ;(this.scene.background as THREE.Color).setHex(this.th.bg)
-    ;(this.scene.fog as THREE.Fog).color.setHex(this.th.fog)
-    this.floorMat.color.setHex(this.th.floor)
-    const gm = this.grid.material as THREE.LineBasicMaterial
-    gm.color.setHex(this.th.grid)
-    this.hemi.groundColor.setHex(theme === 'dark' ? 0x1a222d : 0xc4d0dc)
-    this.hemi.intensity = theme === 'dark' ? 1 : 1.25
-    this.sun.intensity = theme === 'dark' ? 1.2 : 1.0
-    if (this.reflector) (this.reflector.material as THREE.ShaderMaterial).uniforms.color.value.setHex(theme === 'dark' ? 0x445566 : 0xaabbcc)
+    this.world.setHour(theme === 'dark' ? 21.5 : 13)
     this.rebuild()
     this.dirty = true
+  }
+
+  setHour(h: number) {
+    this.world.setHour(h)
+    this.settle = 20
+    this.dirty = true
+  }
+
+  getHour(): number {
+    return this.world.hour
   }
 
   setQuality(q: Quality) {
@@ -377,27 +365,7 @@ export class Scene3D {
     this.tier = t
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, TIER_PR[t]))
     this.renderer.setSize(this.canvas.clientWidth || 800, this.canvas.clientHeight || 500, false)
-    if (this.gpu) {
-      this.floorMat.opacity = 1
-    } else if (t === 2) {
-      if (!this.reflector) {
-        const r = new Reflector(new THREE.PlaneGeometry(240, 160), {
-          clipBias: 0.003,
-          textureWidth: 512,
-          textureHeight: 512,
-          color: this.theme === 'dark' ? 0x445566 : 0xaabbcc,
-        })
-        r.rotation.x = -Math.PI / 2
-        r.position.y = -0.03
-        this.reflector = r
-        this.scene.add(r)
-      }
-      this.reflector.visible = true
-      this.floorMat.opacity = this.theme === 'dark' ? 0.86 : 0.8
-    } else {
-      if (this.reflector) this.reflector.visible = false
-      this.floorMat.opacity = 1
-    }
+    this.world.setShadows(t === 2 ? 2048 : t === 1 ? 1024 : 512, t > 0)
     this.dirty = true
   }
 
@@ -447,9 +415,10 @@ export class Scene3D {
       this.nodes.set(n.id, {
         vis,
         pos: p,
-        ctx: { depth: 0, busy: 0, down: 0, breaker: 0, act: 0, util: 0, t: 0, dt: 0.016, mark: 0 },
+        ctx: { depth: 0, busy: 0, down: 0, breaker: 0, act: 0, util: 0, t: 0, dt: 0.016, mark: 0, night: this.world.night },
       })
     }
+    this.world.setLayout([...this.nodes.values()].map((n) => ({ x: n.pos.x, z: n.pos.z })))
     const groups = new Map<string, EdgeDef[]>()
     for (const e of g.edges) {
       const k = e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`
@@ -905,13 +874,14 @@ export class Scene3D {
       c.down = down
       c.breaker = s?.breaker[id] ?? 0
       c.t = this.animT
+      c.night = this.world.night
       c.dt = this.playing ? dt : 0
       const mark = this.picked === id || this.hl.has(id) ? 2 : this.hover === id ? 1 : 0
       c.mark = mark
       n.vis.setMark(mark)
       n.vis.update(c)
     })
-    if (this.reflector && this.reflector.visible === false && this.tier === 2) this.reflector.visible = true
+    this.world.update(dt)
     this.fx3d.update(dt)
     if (this.sound) {
       const fw = this.camera.getWorldDirection(new THREE.Vector3())
@@ -947,18 +917,11 @@ export class Scene3D {
     this.controls.removeEventListener('change', this.onControlChange)
     this.controls.dispose()
     this.clearGraph()
-    this.floor.geometry.dispose()
-    this.floorMat.dispose()
-    this.grid.geometry.dispose()
-    ;(this.grid.material as THREE.Material).dispose()
+    this.world.dispose()
     for (const m of [this.msgMesh, this.dotMesh, this.burstMesh]) {
       m.geometry.dispose()
       ;(m.material as THREE.Material).dispose()
       m.dispose()
-    }
-    if (this.reflector) {
-      this.reflector.geometry.dispose()
-      this.reflector.dispose()
     }
     this.sound?.silence()
     this.fx3d.dispose()

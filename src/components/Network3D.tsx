@@ -69,6 +69,13 @@ function initialFx(): Fx {
   return { ao: l.includes('ao'), bloom: l.includes('bloom'), blur: l.includes('blur') }
 }
 
+const HOURS: [number, string][] = [
+  [8, 'صبح'],
+  [13, 'ظهر'],
+  [18.5, 'غروب'],
+  [22, 'شب'],
+]
+
 function gpuHint(): boolean {
   return typeof navigator !== 'undefined' && 'gpu' in navigator
 }
@@ -89,6 +96,7 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
 
   const [ready, setReady] = useState(0)
   const [soundOn, setSoundOn] = useState(false)
+  const [hour, setHour] = useState(theme === 'dark' ? 21.5 : 13)
   const [vol, setVol] = useState(0.6)
   const [cinema, setCinema] = useState(false)
   const [storyOpen, setStoryOpen] = useState(true)
@@ -207,6 +215,14 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
       soundRef.current = null
     }
   }, [soundOn, ready, gen])
+
+  useEffect(() => {
+    setHour(theme === 'dark' ? 21.5 : 13)
+  }, [theme])
+
+  useEffect(() => {
+    scene.current?.setHour(hour)
+  }, [hour, ready, theme])
 
   useEffect(() => {
     soundRef.current?.setVolume(vol)
@@ -342,6 +358,15 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
               <span ref={meterRef} className="n3d-meter" />
             </>
           ) : null}
+        </div>
+        <div className="n3d-seg n3d-hour">
+          {HOURS.map(([h, l]) => (
+            <button key={l} className={Math.abs(hour - h) < 0.75 ? 'on' : ''} onClick={() => setHour(h)}>
+              {l}
+            </button>
+          ))}
+          <input type="range" min={0} max={24} step={0.25} value={hour} onChange={(e) => setHour(Number(e.target.value))} title="ساعت روز" />
+          <span className="mono n3d-clock">{`${String(Math.floor(hour) % 24).padStart(2, '0')}:${String(Math.round((hour % 1) * 60)).padStart(2, '0')}`}</span>
         </div>
         <button className="n3d-q" onClick={toggleFull} title="F">
           {full ? 'خروج' : 'تمام‌صفحه'}
