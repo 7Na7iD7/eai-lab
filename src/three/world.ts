@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { Traffic, type Seg } from './traffic'
 import { Kit } from './kit'
 import { asphaltTex, grassTex, plazaTex } from './materials'
 
@@ -82,6 +83,7 @@ export class World {
   private clouds: THREE.Mesh[] = []
   private cloudMat: THREE.MeshBasicMaterial[] = []
   private root = new THREE.Group()
+  private traffic = new Traffic()
   private pmrem: THREE.PMREMGenerator | null
   private envTarget: THREE.WebGLRenderTarget | null = null
   private lastEnvHour = -99
@@ -139,6 +141,7 @@ export class World {
     this.ground.position.y = -0.04
     this.ground.receiveShadow = true
     this.root.add(this.ground)
+    this.root.add(this.traffic.group)
 
     this.plaza = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: plazaTex(this.kit), roughness: 0.78, metalness: 0.02 }))
     this.plaza.rotation.x = -Math.PI / 2
@@ -398,7 +401,12 @@ export class World {
     })
   }
 
+  setRoads(segs: Seg[], quality: number) {
+    this.traffic.set(segs, quality)
+  }
+
   update(dt: number) {
+    this.traffic.update(dt, this.night)
     for (const c of this.clouds) {
       c.position.x += dt * 1.6
       if (c.position.x > 290) c.position.x = -290
@@ -414,6 +422,7 @@ export class World {
     ;(this.skyMesh.material as THREE.Material).dispose()
     for (const m of this.cloudMat) m.dispose()
     for (const t of this.trees) t.dispose()
+    this.traffic.dispose()
     this.kit.disposeAll()
   }
 }

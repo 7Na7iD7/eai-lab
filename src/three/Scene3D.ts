@@ -244,7 +244,7 @@ export class Scene3D {
         this.dirty = true
       })
     }
-    if (!gpu) this.glPost = new GlPost(this.renderer, this.scene, this.camera, { strength: 0.32, radius: 0.5, threshold: 1.0 })
+    if (!gpu) this.glPost = new GlPost(this.renderer, this.scene, this.camera, { strength: 0.32, radius: 0.5, threshold: 1.0, ao: { radius: 1.2, intensity: 0.8 } })
     this.resize()
     this.applyTier(2)
     this.raf = requestAnimationFrame(this.loop)
@@ -424,6 +424,13 @@ export class Scene3D {
       })
     }
     this.world.setLayout([...this.nodes.values()].map((n) => ({ x: n.pos.x, z: n.pos.z })))
+    const roads: { ax: number; az: number; bx: number; bz: number }[] = []
+    for (const e of g.edges) {
+      const A = this.nodes.get(e.from)
+      const B = this.nodes.get(e.to)
+      if (A && B) roads.push({ ax: A.pos.x, az: A.pos.z, bx: B.pos.x, bz: B.pos.z })
+    }
+    this.world.setRoads(roads, this.tier)
     const groups = new Map<string, EdgeDef[]>()
     for (const e of g.edges) {
       const k = e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`

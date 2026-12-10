@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { GlPost } from '../glpost'
 import { buildCable, JACKETS, jacketFor } from '../cable'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -149,6 +150,9 @@ export class Stage {
   private envTex: THREE.Texture | null = null
   private post: GlPost | null = null
   private motes: THREE.Points | null = null
+  private floorMat: THREE.MeshStandardMaterial | null = null
+  private tileTex: THREE.Texture | null = null
+  private paveTex: THREE.Texture | null = null
   private blobTex: THREE.Texture | null = null
 
   constructor(private canvas: HTMLCanvasElement, theme: 'dark' | 'light') {
@@ -169,7 +173,7 @@ export class Stage {
     this.scene.environmentIntensity = this.th.dark ? 0.45 : 0.7
     this.scene.fog = new THREE.Fog(this.th.fog, 40, 120)
     this.scene.add(this.holder)
-    this.post = new GlPost(this.renderer, this.scene, this.camera, { strength: this.th.dark ? 0.55 : 0.18, radius: 0.5, threshold: this.th.dark ? 1.4 : 1.6 })
+    this.post = new GlPost(this.renderer, this.scene, this.camera, { strength: this.th.dark ? 0.55 : 0.18, radius: 0.5, threshold: this.th.dark ? 1.4 : 1.6, ao: { radius: 0.9, intensity: this.th.dark ? 0.85 : 0.7 } })
     this.scene.add(new THREE.HemisphereLight(this.th.dark ? 0xb4cbe6 : 0xffffff, this.th.dark ? 0x26354a : 0xb9c5d1, this.th.dark ? 1.5 : 1.1))
     this.sun = new THREE.DirectionalLight(0xffffff, this.th.dark ? 2.1 : 1.9)
     this.sun.position.set(14, 26, 16)
@@ -222,6 +226,33 @@ export class Stage {
     tileTex.colorSpace = THREE.SRGBColorSpace
     const floorMat = this.fixed.m(0xffffff, { rough: 0.38, metal: 0.25 })
     floorMat.map = tileTex
+    const pvCv = document.createElement('canvas')
+    pvCv.width = pvCv.height = 512
+    const pg = pvCv.getContext('2d')!
+    pg.fillStyle = dk ? '#1f2428' : '#9a968c'
+    pg.fillRect(0, 0, 512, 512)
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 4; c++) {
+        const x = c * 128 + (r % 2 ? 64 : 0)
+        const v = (dk ? 54 : 150) + ((r * 7 + c * 13) % 5) * (dk ? 5 : 8)
+        pg.fillStyle = `rgb(${v},${v - 2},${v - 6})`
+        pg.fillRect(x + 3, r * 64 + 3, 122, 58)
+        pg.fillStyle = 'rgba(255,255,255,0.06)'
+        pg.fillRect(x + 3, r * 64 + 3, 122, 3)
+        for (let i = 0; i < 30; i++) {
+          pg.fillStyle = `rgba(0,0,0,0.06)`
+          pg.fillRect(x + ((i * 53) % 118) + 3, r * 64 + ((i * 29) % 54) + 3, 3, 1)
+        }
+      }
+    }
+    const paveTex = this.fixed.t(new THREE.CanvasTexture(pvCv))
+    paveTex.wrapS = paveTex.wrapT = THREE.RepeatWrapping
+    paveTex.repeat.set(44, 44)
+    paveTex.anisotropy = 8
+    paveTex.colorSpace = THREE.SRGBColorSpace
+    this.floorMat = floorMat
+    this.tileTex = tileTex
+    this.paveTex = paveTex
     const floor = new THREE.Mesh(this.fixed.g(new THREE.CircleGeometry(70, 80)), floorMat)
     floor.rotation.x = -Math.PI / 2
     floor.position.y = -0.02
@@ -283,6 +314,13 @@ export class Stage {
   }
 
   load(l: Lesson) {
+    if (this.floorMat && this.tileTex && this.paveTex) {
+      const outdoor = ['hospital', 'saga', 'cascade'].includes(l.id)
+      this.floorMat.map = outdoor ? this.paveTex : this.tileTex
+      this.floorMat.roughness = outdoor ? 0.82 : 0.38
+      this.floorMat.metalness = outdoor ? 0 : 0.25
+      this.floorMat.needsUpdate = true
+    }
     this.clear()
     this.lesson = l
     for (const d of l.actors) this.addActor(d)
@@ -617,6 +655,15 @@ export class Stage {
       g.add(new THREE.Mesh(this.kit.g(new THREE.BoxGeometry(0.62, 0.62, 0.62)), core))
     } else {
       g.add(new THREE.Mesh(this.kit.g(new THREE.BoxGeometry(0.62, 0.42, 0.12)), core))
+      const shell = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05, depthWrite: false })
+      this.kit.list.push(shell)
+      mats.push(shell)
+      g.add(new THREE.Mesh(this.kit.g(new RoundedBoxGeometry(0.86, 0.62, 0.3, 3, 0.1)), shell))
+      for (let i = 0; i < 3; i++) {
+        const bit = new THREE.Mesh(this.kit.g(new THREE.BoxGeometry(0.08, 0.08, 0.08)), core)
+        bit.position.set(-0.3 + i * 0.3, 0.38, 0)
+        g.add(bit)
+      }
       const flap = new THREE.Mesh(this.kit.g(new THREE.BoxGeometry(0.64, 0.04, 0.14)), new THREE.MeshBasicMaterial({ color: 0xffffff }))
       flap.position.set(0, 0.06, 0)
       mats.push(flap.material as THREE.Material)
