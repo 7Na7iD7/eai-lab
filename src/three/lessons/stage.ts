@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { GlPost } from '../glpost'
 import { buildCable, JACKETS, jacketFor } from '../cable'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { Kit, THEMES, type Theme } from '../kit'
@@ -146,6 +147,9 @@ export class Stage {
   private curCam: [V3, V3] = [[0, 12, 16], [0, 0, 0]]
   private moved = false
   private envTex: THREE.Texture | null = null
+  private post: GlPost | null = null
+  private motes: THREE.Points | null = null
+  private blobTex: THREE.Texture | null = null
 
   constructor(private canvas: HTMLCanvasElement, theme: 'dark' | 'light') {
     this.th = THEMES[theme]
@@ -165,6 +169,7 @@ export class Stage {
     this.scene.environmentIntensity = this.th.dark ? 0.45 : 0.7
     this.scene.fog = new THREE.Fog(this.th.fog, 40, 120)
     this.scene.add(this.holder)
+    this.post = new GlPost(this.renderer, this.scene, this.camera, { strength: this.th.dark ? 0.55 : 0.18, radius: 0.5, threshold: this.th.dark ? 1.4 : 1.6 })
     this.scene.add(new THREE.HemisphereLight(this.th.dark ? 0xb4cbe6 : 0xffffff, this.th.dark ? 0x26354a : 0xb9c5d1, this.th.dark ? 1.5 : 1.1))
     this.sun = new THREE.DirectionalLight(0xffffff, this.th.dark ? 2.1 : 1.9)
     this.sun.position.set(14, 26, 16)
@@ -179,17 +184,62 @@ export class Stage {
     sc.far = 90
     this.sun.shadow.bias = -0.0004
     this.scene.add(this.sun)
-    const floor = new THREE.Mesh(this.fixed.g(new THREE.CircleGeometry(70, 80)), this.fixed.m(this.th.floor, { rough: 0.9, metal: 0 }))
+    const tileCv = document.createElement('canvas')
+    tileCv.width = tileCv.height = 512
+    const tcx = tileCv.getContext('2d')!
+    const dk = this.th.dark
+    tcx.fillStyle = dk ? '#1a232d' : '#d4dce4'
+    tcx.fillRect(0, 0, 512, 512)
+    for (let i = 0; i < 4; i++) {
+      const x = (i % 2) * 256
+      const y = Math.floor(i / 2) * 256
+      const gr = tcx.createLinearGradient(x, y, x + 256, y + 256)
+      gr.addColorStop(0, dk ? '#222d39' : '#e2e8ee')
+      gr.addColorStop(1, dk ? '#171f28' : '#c9d2db')
+      tcx.fillStyle = gr
+      tcx.fillRect(x + 3, y + 3, 250, 250)
+      if (i % 3 === 0) {
+        tcx.fillStyle = dk ? '#0d131a' : '#aeb9c4'
+        for (let py = 30; py < 230; py += 16) for (let px = 30; px < 230; px += 16) {
+          tcx.beginPath()
+          tcx.arc(x + px, y + py, 3.2, 0, Math.PI * 2)
+          tcx.fill()
+        }
+      }
+      tcx.strokeStyle = dk ? 'rgba(120,160,200,0.14)' : 'rgba(255,255,255,0.7)'
+      tcx.lineWidth = 2
+      tcx.strokeRect(x + 4, y + 4, 248, 248)
+    }
+    for (let i = 0; i < 9000; i++) {
+      const v = dk ? 40 + ((i * 53) % 30) : 180 + ((i * 53) % 50)
+      tcx.fillStyle = `rgba(${v},${v},${v + 6},0.05)`
+      tcx.fillRect((i * 97) % 512, (i * 131) % 512, 2, 1)
+    }
+    const tileTex = this.fixed.t(new THREE.CanvasTexture(tileCv))
+    tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping
+    tileTex.repeat.set(26, 26)
+    tileTex.anisotropy = 8
+    tileTex.colorSpace = THREE.SRGBColorSpace
+    const floorMat = this.fixed.m(0xffffff, { rough: 0.38, metal: 0.25 })
+    floorMat.map = tileTex
+    const floor = new THREE.Mesh(this.fixed.g(new THREE.CircleGeometry(70, 80)), floorMat)
     floor.rotation.x = -Math.PI / 2
-    floor.position.y = -0.4
+    floor.position.y = -0.02
     floor.receiveShadow = true
     this.scene.add(floor)
-    const grid = new THREE.GridHelper(120, 60, this.th.grid, this.th.grid)
-    const gm = grid.material as THREE.Material
-    gm.transparent = true
-    gm.opacity = 0.28
-    grid.position.y = -0.38
-    this.scene.add(grid)
+    const moteN = 260
+    const motePos = new Float32Array(moteN * 3)
+    for (let i = 0; i < moteN; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * 60
+      motePos[i * 3 + 1] = Math.random() * 9
+      motePos[i * 3 + 2] = (Math.random() - 0.5) * 40
+    }
+    const moteGeo = this.fixed.g(new THREE.BufferGeometry())
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3))
+    const moteMat = new THREE.PointsMaterial({ color: dk ? 0x9ec3e6 : 0xffffff, size: 0.07, transparent: true, opacity: dk ? 0.5 : 0.7, depthWrite: false })
+    this.fixed.list.push(moteMat)
+    this.motes = new THREE.Points(moteGeo, moteMat)
+    this.scene.add(this.motes)
     this.controls = new OrbitControls(this.camera, canvas)
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.08
@@ -226,6 +276,7 @@ export class Stage {
   resize(w: number, h: number) {
     if (w < 2 || h < 2) return
     this.renderer.setSize(w, h, false)
+    this.post?.setSize(w, h)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     if (!this.moved && this.camT >= 1) this.setCam(this.curCam, true)
@@ -259,6 +310,30 @@ export class Stage {
     const lz = this.labelZ(d)
     label.position.set(lx, d.at[1] + built.top + (isLayer ? 0.55 : 0.75 + (d.sub ? 0.25 : 0)), lz)
     this.holder.add(built.group, label)
+    if (!isLayer) {
+      if (!this.blobTex) {
+        const bc = document.createElement('canvas')
+        bc.width = bc.height = 128
+        const bg = bc.getContext('2d')!
+        const gr = bg.createRadialGradient(64, 64, 4, 64, 64, 62)
+        gr.addColorStop(0, 'rgba(0,0,0,0.55)')
+        gr.addColorStop(0.6, 'rgba(0,0,0,0.18)')
+        gr.addColorStop(1, 'rgba(0,0,0,0)')
+        bg.fillStyle = gr
+        bg.fillRect(0, 0, 128, 128)
+        this.blobTex = this.fixed.t(new THREE.CanvasTexture(bc))
+      }
+      const bm = new THREE.MeshBasicMaterial({ map: this.blobTex, transparent: true, depthWrite: false, opacity: this.th.dark ? 0.9 : 0.55 })
+      this.kit.list.push(bm)
+      const blob = new THREE.Mesh(this.kit.g(new THREE.PlaneGeometry(1, 1)), bm)
+      const sz = (d.model === 'queue' ? 4.6 : d.model === 'client' ? 4.0 : d.model === 'building' ? 4.2 : 3.2) * (d.scale ?? 1)
+      blob.scale.set(sz, sz, 1)
+      blob.rotation.x = -Math.PI / 2
+      blob.position.set(d.at[0], d.at[1] + 0.012, d.at[2])
+      blob.renderOrder = 1
+      built.group.userData.blob = blob
+      this.holder.add(blob)
+    }
     const rt: ActorRt = {
       def: d,
       built,
@@ -641,7 +716,8 @@ export class Stage {
     this.last = now
     this.time += dt
     this.update(dt)
-    this.renderer.render(this.scene, this.camera)
+    if (this.post) this.post.render()
+    else this.renderer.render(this.scene, this.camera)
   }
 
   private update(dt: number) {
@@ -659,6 +735,15 @@ export class Stage {
       this.updateActor(a, dt)
     }
     for (const p of this.packets) if (p.label) this.grow(p.label, k)
+    if (this.motes) {
+      const arr = (this.motes.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i + 1] += dt * (0.08 + (i % 7) * 0.012)
+        arr[i] += Math.sin(this.time * 0.3 + i) * dt * 0.05
+        if (arr[i + 1] > 9) arr[i + 1] = 0
+      }
+      this.motes.geometry.attributes.position.needsUpdate = true
+    }
     for (const k of this.links) {
       const A = this.actors.get(k.a)
       const B = this.actors.get(k.b)
@@ -776,6 +861,7 @@ export class Stage {
   dispose() {
     this.disposed = true
     cancelAnimationFrame(this.raf)
+    this.post?.dispose()
     this.envTex?.dispose()
     this.controls.dispose()
     this.kit.disposeAll()

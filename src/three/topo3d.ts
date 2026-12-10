@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { buildCable, JACKETS } from './cable'
 import type { TopoKind } from '../engine/topology'
+import { SummaryScene } from './topoSummary'
 import { Kit, THEMES, type Theme } from './kit'
 import { buildModel, type Built } from './lessons/models'
 import { textSprite } from './lessons/stage'
@@ -14,6 +15,7 @@ export interface TopoView {
   failT: number | null
   focus: TopoKind | null
   esb: number | null
+  summary: Record<TopoKind, number[]> | null
 }
 
 export const ESB_STAGES = ['ارسال پیام', 'امنیت و احراز هویت', 'تبدیل قالب', 'مسیریابی', 'پخش به مقصدها', 'ذخیره و تلاش مجدد']
@@ -91,7 +93,7 @@ export class Topo3D {
   private camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200)
   private islands = {} as Record<TopoKind, Island>
   private dots: Record<TopoKind, THREE.InstancedMesh>
-  private view: TopoView = { n: 8, fresh: 0, rate: 80, heat: { p2p: 0, hub: 0, bus: 0 }, failT: null, focus: null, esb: null }
+  private view: TopoView = { n: 8, fresh: 0, rate: 80, heat: { p2p: 0, hub: 0, bus: 0 }, failT: null, focus: null, esb: null, summary: null }
   private builtN = -1
   private builtFresh = -1
   private raf = 0
@@ -106,6 +108,7 @@ export class Topo3D {
   private fixed: Kit
   private esbKit: Kit
   private esbGroup = new THREE.Group()
+  private sum: SummaryScene
   private esb: Record<string, EsbActor> = {}
   private esbDots: THREE.Mesh[] = []
   private esbLabels: THREE.Sprite[] = []
@@ -167,6 +170,8 @@ export class Topo3D {
       this.dots[k] = im
       this.islands[k] = { group: g, nodes: [], center: [], links: null, pk: [] }
     }
+    this.sum = new SummaryScene(this.th)
+    this.scene.add(this.sum.group)
     this.buildEsb()
     this.scene.add(this.esbGroup)
     this.esbGroup.visible = false
@@ -186,6 +191,7 @@ export class Topo3D {
   set(v: TopoView) {
     const nChanged = v.n !== this.view.n || v.fresh !== this.view.fresh
     this.view = v
+    this.sum.set(v.summary)
     if (nChanged || this.builtN < 0) this.rebuild()
   }
 
@@ -381,16 +387,18 @@ export class Topo3D {
     const t = (now - this.t0) / 1000
     const v = this.view
     const esbOn = v.esb !== null
+    const sumOn = v.summary !== null
     this.esbGroup.visible = esbOn
-    for (const k of KINDS) this.islands[k].group.visible = !esbOn
-    this.dotsVisible(!esbOn)
+    for (const k of KINDS) this.islands[k].group.visible = !esbOn && !sumOn
+    this.dotsVisible(!esbOn && !sumOn)
+    this.sum.update(t, dt, this.mx)
     const cam = this.camera
     cam.position.x += ((esbOn ? this.mx * 1.2 : this.mx * 4) - cam.position.x) * 0.04
-    const ty = esbOn ? this.camBase.y * 0.58 : this.camBase.y
-    const tz = esbOn ? this.camBase.z * 0.9 : this.camBase.z
+    const ty = esbOn ? this.camBase.y * 0.58 : sumOn ? this.camBase.y * 0.8 : this.camBase.y
+    const tz = esbOn ? this.camBase.z * 0.9 : sumOn ? this.camBase.z * 1.0 : this.camBase.z
     cam.position.y += (ty - cam.position.y) * 0.06
     cam.position.z += (tz - cam.position.z) * 0.06
-    const tl = esbOn ? 2 : 0
+    const tl = esbOn ? 2 : sumOn ? 0.6 : 0
     this.look.y += (tl - this.look.y) * 0.06
     cam.lookAt(this.look)
     if (esbOn) {
@@ -480,6 +488,7 @@ export class Topo3D {
     this.kit.disposeAll()
     this.fixed.disposeAll()
     this.esbKit.disposeAll()
+    this.sum.dispose()
     this.renderer.dispose()
   }
 }

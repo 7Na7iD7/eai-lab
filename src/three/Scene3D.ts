@@ -7,6 +7,7 @@ import { buildCues, cuesBetween, type Cue } from './cues'
 import type { Sound } from './sound'
 import type { EdgeDef, Graph, Hop, RunResult, Sample } from '../engine/types'
 import { buildNode, KIND_COLOR, type Ctx, type NodeVis } from './devices'
+import { GlPost } from './glpost'
 import { buildCable, JACKETS } from './cable'
 import { Kit, makeTag, THEMES, type Theme } from './kit'
 import {
@@ -92,6 +93,7 @@ export class Scene3D {
   private renderer: THREE.WebGLRenderer
   private gpu: GPUKit | null
   private post: Post | null = null
+  private glPost: GlPost | null = null
   private fx: Fx = { ao: true, bloom: true, blur: true }
   private settle = 0
   private fx3d: Fx3D
@@ -242,6 +244,7 @@ export class Scene3D {
         this.dirty = true
       })
     }
+    if (!gpu) this.glPost = new GlPost(this.renderer, this.scene, this.camera, { strength: 0.32, radius: 0.5, threshold: 1.0 })
     this.resize()
     this.applyTier(2)
     this.raf = requestAnimationFrame(this.loop)
@@ -328,6 +331,7 @@ export class Scene3D {
     const w = Math.max(2, this.canvas.clientWidth || this.canvas.parentElement?.clientWidth || 800)
     const h = Math.max(2, this.canvas.clientHeight || this.canvas.parentElement?.clientHeight || 500)
     this.renderer.setSize(w, h, false)
+    this.glPost?.setSize(w, h)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.dirty = true
@@ -734,6 +738,7 @@ export class Scene3D {
     if (this.playing) this.animT += dt
     this.update(dt)
     if (this.post && this.post.any) this.post.render()
+    else if (this.glPost) this.glPost.render()
     else this.renderer.render(this.scene, this.camera)
     this.lastRender = now
     this.dirty = false
@@ -928,6 +933,7 @@ export class Scene3D {
     this.sound?.silence()
     this.fx3d.dispose()
     this.post?.dispose()
+    this.glPost?.dispose()
     this.renderer.dispose()
     if (!this.gpu) this.renderer.forceContextLoss()
   }

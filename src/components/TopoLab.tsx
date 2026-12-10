@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { TOPO_FA, addCost, adapterCount, compareTopologies, linkCount, type TopoKind, type TopoParams, type TopoResult } from '../engine/topology'
+import { RADAR_AXES, TOPO_FA, radarScores, addCost, adapterCount, compareTopologies, linkCount, type TopoKind, type TopoParams, type TopoResult } from '../engine/topology'
 import { ESB_STAGES, Topo3D, esbStage, type TopoView } from '../three/topo3d'
 
 const COL: Record<TopoKind, string> = { p2p: '#ff7a59', hub: '#ffb020', bus: '#38e1c6' }
@@ -104,16 +104,9 @@ function LinksChart({ n }: { n: number }) {
 }
 
 function Radar({ res }: { res: TopoResult[] }) {
-  const axes = ['مقیاس‌پذیری', 'تأخیر', 'تاب‌آوری', 'سهولت تغییر', 'سادگی اتصال']
-  const lo = (f: (r: TopoResult) => number) => {
-    const m = Math.min(...res.map(f))
-    return (r: TopoResult) => (f(r) <= 0 ? 1 : Math.min(1, m / f(r)))
-  }
-  const sc = lo((r) => r.links)
-  const lat = lo((r) => r.p95)
-  const chg = lo((r) => r.addCost)
-  const ad = lo((r) => r.adapters)
-  const val = (r: TopoResult) => [sc(r), lat(r), 1 - r.failed / Math.max(1, r.failed + r.completed), chg(r), ad(r)]
+  const axes = RADAR_AXES
+  const scores = radarScores(res)
+  const val = (r: TopoResult) => scores[r.kind]
   const cx = 150
   const cy = 120
   const Rr = 88
@@ -216,9 +209,10 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
       failT: level === 3 ? failT : null,
       focus,
       esb: level === 5 ? esbT : null,
+      summary: level === 6 ? radarScores(res) : null,
     }
     scene.current?.set(v)
-  }, [p, fresh, level, failT, util, focus, theme, esbT])
+  }, [p, fresh, level, failT, util, focus, theme, esbT, res])
 
   useEffect(() => {
     if (level !== 4) setFresh(0)
@@ -255,7 +249,7 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
               </button>
             ))}
           </div>
-          <div className="topo-hud">
+          <div className="topo-hud" style={level === 6 ? { display: 'none' } : undefined}>
             {KINDS.map((k, i) => (
               <div key={k} style={{ color: COL[k] }}>
                 <b className="mono">{level === 2 ? `${Math.round(Math.min(1, util[k]) * 100)}٪` : level === 3 ? res[i].failed : level === 4 ? (k === 'p2p' ? p.n : 1) : res[i].links}</b>
