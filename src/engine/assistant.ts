@@ -1,7 +1,7 @@
 import type { Graph } from './types'
 import { SCENARIOS } from './scenarios'
 
-export type Tab = 'studio' | 'city' | 'topo' | 'lessons' | 'prove'
+export type Tab = 'studio' | 'city' | 'topo' | 'lessons'
 
 export type Action =
   | { type: 'scenario'; id: string }
@@ -9,7 +9,6 @@ export type Action =
   | { type: 'slow'; node: string; t0: number; t1: number; factor: number }
   | { type: 'count'; n: number }
   | { type: 'rate'; n: number }
-  | { type: 'prove' }
   | { type: 'fix' }
   | { type: 'run' }
   | { type: 'clear' }
@@ -132,10 +131,6 @@ export function understand(input: string, g: Graph): Understood {
     say.push(`نرخ ارسال ${n} پیام در ثانیه شد.`)
   }
 
-  if (/اثبات|تست کن|چندبار|چند بار|prove|پایدار هست|مطمئن/.test(t)) {
-    actions.push({ type: 'tab', tab: 'prove' }, { type: 'prove' })
-    say.push('Chaos Prover با خطاهای تصادفی اجرا می‌شود.')
-  }
   if (/درست|اصلاح|راه ?حل|fix|بهبود|چطور درستش/.test(t)) {
     actions.push({ type: 'fix' })
     say.push('اولین راه‌حل پیشنهادی اعمال می‌شود.')

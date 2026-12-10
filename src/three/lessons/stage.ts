@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { buildCable, JACKETS, jacketFor } from '../cable'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { Kit, THEMES, type Theme } from '../kit'
 import { ease } from '../math'
@@ -35,7 +37,7 @@ interface ActorRt {
 interface LinkRt {
   a: string
   b: string
-  mesh: THREE.Mesh
+  mesh: THREE.Object3D
   mat: THREE.MeshBasicMaterial
   base: THREE.Color
   hot: number
@@ -143,6 +145,7 @@ export class Stage {
   private colTmp = new THREE.Color()
   private curCam: [V3, V3] = [[0, 12, 16], [0, 0, 0]]
   private moved = false
+  private envTex: THREE.Texture | null = null
 
   constructor(private canvas: HTMLCanvasElement, theme: 'dark' | 'light') {
     this.th = THEMES[theme]
@@ -155,6 +158,11 @@ export class Stage {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = this.th.dark ? 1.25 : 1
     this.scene.background = new THREE.Color(this.th.bg)
+    const pm = new THREE.PMREMGenerator(this.renderer)
+    this.envTex = pm.fromScene(new RoomEnvironment(), 0.04).texture
+    pm.dispose()
+    this.scene.environment = this.envTex
+    this.scene.environmentIntensity = this.th.dark ? 0.45 : 0.7
     this.scene.fog = new THREE.Fog(this.th.fog, 40, 120)
     this.scene.add(this.holder)
     this.scene.add(new THREE.HemisphereLight(this.th.dark ? 0xb4cbe6 : 0xffffff, this.th.dark ? 0x26354a : 0xb9c5d1, this.th.dark ? 1.5 : 1.1))
@@ -282,12 +290,23 @@ export class Stage {
     const q = new THREE.Vector3(B.def.at[0], B.def.at[1] + 0.12, B.def.at[2])
     const len = p.distanceTo(q)
     const base = new THREE.Color(color ?? (this.th.dark ? 0x56708a : 0x8a9db0))
-    const mat = new THREE.MeshBasicMaterial({ color: base.clone(), transparent: true, opacity: dash ? 0.4 : 0.85 })
+    const mat = new THREE.MeshBasicMaterial({ color: base.clone(), transparent: true, opacity: dash ? 0.3 : 0.4, toneMapped: false, depthWrite: false })
     this.kit.list.push(mat)
-    const m = new THREE.Mesh(this.kit.g(new THREE.CylinderGeometry(dash ? 0.035 : 0.06, dash ? 0.035 : 0.06, len, 8)), mat)
-    m.position.copy(p).add(q).multiplyScalar(0.5)
-    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.clone().sub(p).normalize())
-    this.holder.add(m)
+    const sag = Math.min(0.3, len * 0.03)
+    const dir = q.clone().sub(p)
+    const side = new THREE.Vector3(-dir.z, 0, dir.x).normalize()
+    const pts = [0, 0.18, 0.4, 0.62, 0.82, 1].map((u, i) => {
+      const v = p.clone().lerp(q, u)
+      const edge = Math.min(u, 1 - u) * 2
+      v.y = Math.max(0.07, v.y - Math.sin(Math.PI * u) * sag * 0.6)
+      v.addScaledVector(side, Math.sin(u * Math.PI * 2 + i) * 0.05 * Math.min(1, len / 5) * edge)
+      return v
+    })
+    const curve = new THREE.CatmullRomCurve3(pts)
+    const jacket = dash ? JACKETS[4] : color === undefined ? JACKETS[[0, 1, 3][this.links.length % 3]] : jacketFor(base.getHex())
+    const rig = buildCable(this.kit, curve, { jacket, radius: dash ? 0.045 : 0.085, detail: dash ? 0 : 1, tracer: mat, led: 0x35e07a })
+    this.holder.add(rig.group)
+    const m = rig.group
     this.links.push({ a, b, mesh: m, mat, base, hot: 0, dash })
   }
 
@@ -649,6 +668,7 @@ export class Stage {
         this.colTmp.copy(k.base)
         k.mat.color.lerp(this.colTmp, 1 - k.hot)
       }
+      k.mat.opacity = (k.dash ? 0.3 : 0.4) + 0.6 * k.hot
     }
     for (let i = this.packets.length - 1; i >= 0; i--) {
       const p = this.packets[i]
@@ -756,6 +776,7 @@ export class Stage {
   dispose() {
     this.disposed = true
     cancelAnimationFrame(this.raf)
+    this.envTex?.dispose()
     this.controls.dispose()
     this.kit.disposeAll()
     this.fixed.disposeAll()

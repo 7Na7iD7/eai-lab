@@ -13,7 +13,6 @@ import Timeline from './components/Timeline'
 import Palette from './components/Palette'
 import TopoLab from './components/TopoLab'
 import Lessons3D from './components/Lessons3D'
-import Prover from './components/Prover'
 
 const Network3D = lazy(() => import('./components/Network3D'))
 
@@ -22,7 +21,6 @@ const TABS: [Tab, string][] = [
   ['city', 'شهر سه‌بعدی'],
   ['topo', 'مقایسه‌ی معماری'],
   ['lessons', 'آزمایشگاه مفاهیم'],
-  ['prove', 'Chaos Prover'],
 ]
 
 function initialTheme(): 'dark' | 'light' {
@@ -46,7 +44,6 @@ export default function App() {
   const [follow, setFollow] = useState<string | null>(null)
   const [theme, setTheme] = useState<'dark' | 'light'>(initialTheme)
   const [palette, setPalette] = useState(false)
-  const [proveTick, setProveTick] = useState(0)
   const autoplay = useRef(true)
 
   const simKey = JSON.stringify({ n: graph.nodes.map((n) => [n.id, n.kind, n.cfg]), e: graph.edges, f: faults, s: seed })
@@ -138,9 +135,6 @@ export default function App() {
           setGraph(g)
           break
         }
-        case 'prove':
-          setProveTick((x) => x + 1)
-          break
         case 'fix': {
           const f = findings.find((x) => x.fix)
           if (f) applyFix(f)
@@ -189,7 +183,7 @@ export default function App() {
           <div className="logo">EAI</div>
           <div>
             آزمایشگاه یکپارچه‌سازی سازمانی
-            <small>موتور پیام‌رسانی · الگوهای EIP · Chaos · توپولوژی</small>
+            <small>موتور پیام‌رسانی · الگوهای EIP · شهر سه‌بعدی · توپولوژی</small>
           </div>
         </div>
         <nav className="tabs">
@@ -274,7 +268,6 @@ export default function App() {
             )}
             {tab === 'topo' && <TopoLab theme={theme} />}
             {tab === 'lessons' && <Lessons3D theme={theme} />}
-            {tab === 'prove' && <Prover graph={graph} onReplay={replay} onAdopt={adopt} trigger={proveTick} />}
           </div>
           {showSide && (
             <Timeline

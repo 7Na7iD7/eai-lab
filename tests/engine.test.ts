@@ -213,8 +213,8 @@ describe('دستیار', () => {
   it('سناریو را پیدا می‌کند', () => {
     expect(understand('سناریوی بیمارستان', g).actions[0]).toEqual({ type: 'scenario', id: 'hospital' })
   })
-  it('دستور اثبات', () => {
-    expect(understand('اثبات کن', g).actions.some((a) => a.type === 'prove')).toBe(true)
+  it('دستور مفاهیم جزوه', () => {
+    expect(understand('مفاهیم جزوه را نشان بده', g).actions.some((a) => a.type === 'tab' && a.tab === 'lessons')).toBe(true)
   })
   it('رشته‌ی نامفهوم پاسخ راهنما می‌دهد', () => {
     expect(understand('بلبلبل', g).actions.length).toBe(0)

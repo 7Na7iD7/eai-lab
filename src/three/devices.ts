@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { Kind, NodeDef } from '../engine/types'
 import { Badge, Kit, makeLabel } from './kit'
 import { clamp, levelFromDepth, stackSlot } from './math'
+import { buildChiller, buildContainerDC, buildFiber, buildGenerator, buildRack, buildStatusPanel, buildStorageCabinet, type Gear } from './rackgear'
 import { corrugatedTex, facadeTex, palette, panelTex, type Palette } from './materials'
 
 export const KIND_COLOR: Record<Kind, number> = {
@@ -118,6 +119,18 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
   ring.rotation.x = Math.PI / 2
   if (rect) ring.rotation.z = Math.PI / 4
 
+  const gears: Gear[] = []
+  const place = (g: Gear, x: number, y: number, z: number, ry = 0, sc = 1) => {
+    g.group.position.set(x, y, z)
+    g.group.rotation.y = ry
+    g.group.scale.setScalar(sc)
+    g.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.receiveShadow = true
+    })
+    group.add(g.group)
+    gears.push(g)
+    return g
+  }
   let top = 3.2
   let anim: (c: Ctx) => void = () => {}
   let badge: Badge | null = null
@@ -191,6 +204,16 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
     cyl(0.28, 0.28, 0.1, P.steelDark, 0.6, 5.42, -0.4, 16)
     const fan = add(new THREE.BoxGeometry(0.5, 0.03, 0.06), P.steel, 0.6, 5.5, -0.4)
     cyl(0.03, 0.03, 1.2, P.steel, 0.9, 5.02, 0.5, 6)
+    const outRack = buildRack(kit, accent, { seed: seed + 9, open: true })
+    place(outRack, 1.75, 0.16, 0.9, -0.5, 0.9)
+    const panel = buildStatusPanel(kit, def.id.toUpperCase(), accent, 0.9, 0.46)
+    panel.mesh.position.set(-1.7, 0.95, 1.05)
+    panel.mesh.rotation.y = 0.45
+    group.add(panel.mesh)
+    const panelPost = cyl(0.03, 0.03, 0.7, P.steelDark, -1.7, 0.16, 1.05, 8)
+    panelPost.castShadow = true
+    const roofChiller = buildChiller(kit)
+    place(roofChiller, -0.7, 5.02, 0.2, 0, 0.7)
     const signMat = glowMat(accent, 1)
     box(2.0, 0.16, 0.06, signMat, 0, 4.66, 0.93)
     const cap = Math.max(1, num(def.cfg.c, 1))
@@ -205,6 +228,7 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
         else m.emissive.setRGB(1, 1, 1)
       }
       fan.rotation.y += c.dt * (3 + util * 18)
+      panel.set(c.t, util, c.depth, c.down > 0)
     }
   } else if (def.kind === 'queue') {
     const durable = truthy(def.cfg.durable, true)
@@ -240,6 +264,12 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
       group.add(edges)
     }
     box(3.3, 0.1, 1.7, P.concrete, 0, 0.16, 1.15)
+    if (durable) {
+      const st1 = buildStorageCabinet(kit, accent, seed)
+      place(st1, 1.95, 0.16, -1.0, -Math.PI / 2, 0.9)
+      const st2 = buildStorageCabinet(kit, accent, seed + 4)
+      place(st2, 1.95, 0.16, -0.3, -Math.PI / 2, 0.9)
+    }
     const crateGeo = kit.g(new THREE.BoxGeometry(0.34, 0.28, 0.34))
     const cmat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 })
     kit.list.push(cmat)
@@ -484,40 +514,44 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
       })
     }
   } else if (def.kind === 'enricher') {
-    top = 3.4
-    const bodyM = tint(cl(P.concrete))
-    box(3.0, 1.5, 2.0, bodyM, 0, 0.16, 0)
-    box(2.2, 1.0, 0.05, P.glass, 0, 0.4, 1.02)
-    const rackGeo = kit.g(new THREE.BoxGeometry(0.32, 0.9, 0.5))
-    const rackM = kit.m(0x23272c, { rough: 0.5, metal: 0.6 })
-    const ledGeo = kit.g(new THREE.BoxGeometry(0.04, 0.8, 0.02))
-    const leds: THREE.MeshStandardMaterial[] = []
-    for (let i = 0; i < 6; i++) {
-      const r = new THREE.Mesh(rackGeo, rackM)
-      r.position.set(-1.0 + i * 0.4, 0.86, 0.6)
-      r.castShadow = true
-      group.add(r)
-      const lm = kit.m(0x101010, { emissive: i % 2 ? accent : 0x35d6ff, ei: 1, rough: 0.4 })
-      leds.push(lm)
-      const l = new THREE.Mesh(ledGeo, lm)
-      l.position.set(-1.0 + i * 0.4, 0.86, 0.86)
-      group.add(l)
+    top = 3.0
+    const hall = tint(cl(P.concrete))
+    box(3.2, 1.25, 1.0, hall, 0, 0.16, -1.15)
+    box(3.3, 0.08, 1.1, P.steelDark, 0, 1.41, -1.15)
+    for (let i = 0; i < 9; i++) box(2.9, 0.012, 0.06, P.steel, 0, 0.34 + i * 0.11, -0.64)
+    const roofFans = buildChiller(kit)
+    place(roofFans, 0, 1.49, -1.15, 0, 1.2)
+    const sp = buildStatusPanel(kit, def.id.toUpperCase(), accent, 1.5, 0.52)
+    sp.mesh.position.set(0, 1.0, -0.62)
+    group.add(sp.mesh)
+    const dc = buildContainerDC(kit, accent, quality >= 1 ? 5 : 3, seed)
+    place(dc, 0, 0.16, 0.35)
+    const chiller = buildChiller(kit)
+    place(chiller, 1.55, 0.16, -0.2, -Math.PI / 2)
+    const gen = buildGenerator(kit)
+    place(gen, -1.6, 0.16, -0.25, Math.PI / 2)
+    const rackOut = buildRack(kit, accent, { seed: seed + 3, open: true })
+    place(rackOut, 1.35, 0.16, 1.3, -0.4, 0.8)
+    const rackOut2 = buildRack(kit, accent, { seed: seed + 5, open: false, layout: ['sw', 'pp', 'srv', 'srv', 'srv', 'sto', 'srv', 'srv', 'blank'] })
+    place(rackOut2, -1.35, 0.16, 1.3, 0.4, 0.8)
+    const pipeM = P.steel
+    cyl(0.04, 0.04, 1.1, pipeM, 1.0, 0.3, 0.05, 8).rotation.z = Math.PI / 2
+    cyl(0.04, 0.04, 0.6, pipeM, 0.9, 0.2, -0.2, 8).rotation.x = Math.PI / 2
+    if (quality >= 1) {
+      const fibers = [
+        buildFiber(kit, [new THREE.Vector3(-0.6, 0.62, -0.58), new THREE.Vector3(-0.7, 0.9, -0.2), new THREE.Vector3(-0.6, 1.3, 0.3), new THREE.Vector3(-0.3, 1.34, 0.4)], accent),
+        buildFiber(kit, [new THREE.Vector3(0.6, 0.62, -0.58), new THREE.Vector3(0.7, 0.8, -0.1), new THREE.Vector3(0.9, 0.34, 0.9), new THREE.Vector3(1.3, 0.3, 1.2)], 0x35d6ff),
+        buildFiber(kit, [new THREE.Vector3(-0.5, 0.3, 0.8), new THREE.Vector3(-0.9, 0.22, 1.0), new THREE.Vector3(-1.2, 0.3, 1.25)], 0xffc400),
+      ]
+      for (const f of fibers) {
+        group.add(f.group)
+        gears.push({ group: f.group, update: (t, act) => f.update(t, act) })
+      }
     }
-    const fans: THREE.Mesh[] = []
-    for (let i = 0; i < 3; i++) {
-      cyl(0.36, 0.38, 0.22, P.steelDark, -0.9 + i * 0.9, 1.66, -0.3, 20)
-      const f = add(new THREE.BoxGeometry(0.58, 0.02, 0.07), P.steel, -0.9 + i * 0.9, 1.92, -0.3)
-      fans.push(f)
-    }
-    box(0.9, 0.5, 0.6, P.steelDark, 1.0, 0.16, -1.3)
-    cyl(0.04, 0.04, 1.1, P.steel, -1.4, 1.66, 0.7, 6)
+    const cap = Math.max(1, num(def.cfg.c, 1))
+    gears.push({ group: sp.mesh, update: (t) => void t })
     anim = (c) => {
-      leds.forEach((m, i) => {
-        m.emissiveIntensity = 0.3 + (0.4 + c.act * 1.8) * (0.5 + 0.5 * Math.sin(c.t * (3 + i) + i))
-      })
-      fans.forEach((f, i) => {
-        f.rotation.y += c.dt * (4 + c.act * 14) * (i % 2 ? 1 : -1)
-      })
+      sp.set(c.t, clamp(c.busy / cap, 0, 1), c.depth, c.down > 0)
     }
   } else if (def.kind === 'filter') {
     top = 3.4
@@ -734,6 +768,7 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
       selMat.opacity = mark > 1 ? 0.95 : 0.5
     }
     anim(c)
+    for (const g of gears) g.update(c.t, c.act, c.down > 0)
   }
 
   return {

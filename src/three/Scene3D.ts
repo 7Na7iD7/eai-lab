@@ -7,6 +7,7 @@ import { buildCues, cuesBetween, type Cue } from './cues'
 import type { Sound } from './sound'
 import type { EdgeDef, Graph, Hop, RunResult, Sample } from '../engine/types'
 import { buildNode, KIND_COLOR, type Ctx, type NodeVis } from './devices'
+import { buildCable, JACKETS } from './cable'
 import { Kit, makeTag, THEMES, type Theme } from './kit'
 import {
   ACK_COLOR,
@@ -457,7 +458,6 @@ export class Scene3D {
       new THREE.Vector3(cur.c.x, cur.c.y, cur.c.z),
       new THREE.Vector3(cur.b.x, cur.b.y, cur.b.z),
     )
-    const geo = this.kit.g(new THREE.TubeGeometry(curve, 40, 0.06, 6, false))
     const color = new THREE.Color(this.th.dark ? 0x7fd7ff : 0x2a7fb8)
     const mat: THREE.Material = this.gpu
       ? this.gpu.edge({ color: color.getHex(), fire: e.mode === 'fire', warn: e.loss > 0 ? Math.min(1, e.loss * 8 + 0.25) : 0, len: curve.getLength(), dark: this.th.dark })
@@ -477,9 +477,11 @@ export class Scene3D {
     })
     this.kit.list.push(mat)
     this.edgeMats.push(mat)
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.renderOrder = 2
-    this.graphGroup.add(mesh)
+    let h = 0
+    for (let i = 0; i < e.id.length; i++) h = (h * 31 + e.id.charCodeAt(i)) >>> 0
+    const jacket = e.loss > 0 ? JACKETS[5] : e.mode === 'fire' ? JACKETS[2] : JACKETS[h % 2]
+    const rig = buildCable(this.kit, curve, { jacket, radius: 0.11, detail: 2, tracer: mat, poles: true, led: e.loss > 0 ? 0xffb020 : 0x35e07a })
+    this.graphGroup.add(rig.group)
 
     const mid = bezier(cur.a, cur.c, cur.b, 0.55)
     const tan = bezierTangent(cur.a, cur.c, cur.b, 0.55)

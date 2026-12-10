@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { buildCable, JACKETS } from './cable'
 import type { TopoKind } from '../engine/topology'
 import { Kit, THEMES, type Theme } from './kit'
 import { buildModel, type Built } from './lessons/models'
@@ -30,7 +31,6 @@ const KINDS: TopoKind[] = ['p2p', 'hub', 'bus']
 const COL: Record<TopoKind, number> = { p2p: 0xff7a59, hub: 0xffb020, bus: 0x38e1c6 }
 const NAME: Record<TopoKind, string> = { p2p: 'نقطه‌به‌نقطه', hub: 'هاب و پره', bus: 'باس پیام' }
 const DEAD = 0xff4d5e
-const FRESH = 0xffffff
 const X: Record<TopoKind, number> = { p2p: 15, hub: 0, bus: -15 }
 const R = 5.2
 const MAXP = 90
@@ -46,7 +46,7 @@ interface Island {
   group: THREE.Group
   nodes: Built[]
   center: Built[]
-  links: THREE.LineSegments | null
+  links: THREE.Group | null
   pk: Pk[]
 }
 
@@ -203,8 +203,6 @@ export class Topo3D {
     for (const b of [...isl.nodes, ...isl.center]) isl.group.remove(b.group)
     if (isl.links) {
       isl.group.remove(isl.links)
-      isl.links.geometry.dispose()
-      ;(isl.links.material as THREE.Material).dispose()
     }
     isl.nodes = []
     isl.center = []
@@ -226,13 +224,20 @@ export class Topo3D {
     this.kit = new Kit(this.th)
     for (const k of KINDS) {
       const isl = this.islands[k]
-      const pts: THREE.Vector3[] = []
-      const cols: number[] = []
-      const c = new THREE.Color()
+      const linkGroup = new THREE.Group()
+      const detail: 0 | 1 = n > 7 ? 0 : 1
       const push = (a: THREE.Vector3, b: THREE.Vector3, fr: boolean, op = 1) => {
-        pts.push(a, b)
-        c.set(fr ? FRESH : COL[k]).multiplyScalar(op)
-        cols.push(c.r, c.g, c.b, c.r, c.g, c.b)
+        const len = a.distanceTo(b)
+        const mid = a.clone().lerp(b, 0.5)
+        mid.y = Math.max(0.1, mid.y - Math.min(0.18, len * 0.03))
+        const q1 = a.clone().lerp(b, 0.25)
+        q1.y = Math.max(0.1, q1.y - 0.03)
+        const q3 = a.clone().lerp(b, 0.75)
+        q3.y = Math.max(0.1, q3.y - 0.03)
+        const curve = new THREE.CatmullRomCurve3([a, q1, mid, q3, b])
+        const jacket = fr ? JACKETS[5] : k === 'p2p' ? JACKETS[4] : k === 'hub' ? JACKETS[3] : JACKETS[op < 0.85 ? 1 : 0]
+        const rig = buildCable(this.kit, curve, { jacket, radius: k === 'bus' && op >= 0.85 ? 0.055 : 0.04, detail, segs: 28, led: fr ? 0xffb020 : 0x35e07a })
+        linkGroup.add(rig.group)
       }
       const isFresh = (i: number) => i >= n - fresh
       const pos = Array.from({ length: n }, (_, i) => ang(i, n))
@@ -259,10 +264,8 @@ export class Topo3D {
         for (let i = 0; i < 3; i++) push(bp[i].clone().setY(0.35), bp[(i + 1) % 3].clone().setY(0.35), false, 0.9)
         for (let i = 0; i < n; i++) push(pos[i].clone().setY(0.35), bp[i % 3].clone().setY(0.35), isFresh(i), 0.8)
       }
-      const g = new THREE.BufferGeometry().setFromPoints(pts)
-      g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3))
-      isl.links = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: k === 'p2p' ? 0.75 : 0.95 }))
-      isl.group.add(isl.links)
+      isl.links = linkGroup
+      isl.group.add(linkGroup)
       isl.pk = []
     }
   }
