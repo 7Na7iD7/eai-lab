@@ -1,7 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Fault, Finding, Graph } from './engine/types'
-import { run } from './engine/sim'
-import { diagnose } from './engine/diagnose'
+import { diagnoseCached, runCached } from './engine/cache'
 import { SCENARIOS, scenarioById } from './engine/scenarios'
 import { clone } from './engine/util'
 import type { Action, Tab } from './engine/assistant'
@@ -11,10 +10,14 @@ import Inspector from './components/Inspector'
 import Insights from './components/Insights'
 import Timeline from './components/Timeline'
 import Palette from './components/Palette'
-import TopoLab from './components/TopoLab'
-import Lessons3D from './components/Lessons3D'
 
-const Network3D = lazy(() => import('./components/Network3D'))
+const loadCity = () => import('./components/Network3D')
+const loadTopo = () => import('./components/TopoLab')
+const loadLessons = () => import('./components/Lessons3D')
+const Network3D = lazy(loadCity)
+const TopoLab = lazy(loadTopo)
+const Lessons3D = lazy(loadLessons)
+const PRELOAD: Record<string, () => Promise<unknown>> = { city: loadCity, topo: loadTopo, lessons: loadLessons }
 
 const TABS: [Tab, string][] = [
   ['studio', 'استودیو'],
@@ -47,9 +50,24 @@ export default function App() {
   const autoplay = useRef(true)
 
   const simKey = JSON.stringify({ n: graph.nodes.map((n) => [n.id, n.kind, n.cfg]), e: graph.edges, f: faults, s: seed })
-  const result = useMemo(() => run(graph, { seed, faults }), [simKey])
-  const findings = useMemo(() => diagnose(result), [result])
+  const result = useMemo(() => runCached(graph, { seed, faults }), [simKey])
+  const findings = useMemo(() => diagnoseCached(result), [result])
   const pb = usePlayback(result.end + 200)
+
+  useEffect(() => {
+    const idle = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback
+    const go = () => {
+      for (const f of Object.values(PRELOAD)) void f().catch(() => undefined)
+    }
+    let id = 0
+    const t0 = window.setTimeout(() => {
+      id = idle ? idle(go, { timeout: 4000 }) : window.setTimeout(go, 600)
+    }, 1600)
+    return () => {
+      window.clearTimeout(t0)
+      if (!idle) window.clearTimeout(id)
+    }
+  }, [])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -188,7 +206,7 @@ export default function App() {
         </div>
         <nav className="tabs">
           {TABS.map(([k, l]) => (
-            <button key={k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>
+            <button key={k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)} onPointerEnter={() => void PRELOAD[k]?.()} onFocus={() => void PRELOAD[k]?.()}>
               {l}
             </button>
           ))}
@@ -255,6 +273,8 @@ export default function App() {
                   graph={graph}
                   result={result}
                   time={pb.t}
+                  subscribe={pb.subscribe}
+                  getT={pb.getT}
                   playing={pb.playing}
                   theme={theme}
                   selected={sel?.type === 'node' ? sel.id : null}
@@ -266,8 +286,16 @@ export default function App() {
                 />
               </Suspense>
             )}
-            {tab === 'topo' && <TopoLab theme={theme} />}
-            {tab === 'lessons' && <Lessons3D theme={theme} />}
+            {tab === 'topo' && (
+              <Suspense fallback={<div className="pad">در حال بارگذاری صحنه…</div>}>
+                <TopoLab theme={theme} />
+              </Suspense>
+            )}
+            {tab === 'lessons' && (
+              <Suspense fallback={<div className="pad">در حال بارگذاری صحنه…</div>}>
+                <Lessons3D theme={theme} />
+              </Suspense>
+            )}
           </div>
           {showSide && (
             <Timeline

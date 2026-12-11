@@ -19,6 +19,8 @@ interface Props {
   onSeek?: (t: number) => void
   onPlay?: () => void
   onPause?: () => void
+  subscribe?: (f: (t: number) => void) => () => void
+  getT?: () => number
 }
 
 const VIEWS: [ViewName, string][] = [
@@ -80,7 +82,7 @@ function gpuHint(): boolean {
   return typeof navigator !== 'undefined' && 'gpu' in navigator
 }
 
-export default function Network3D({ graph, result, time, playing, theme, selected, onSelect, followKey, onSeek, onPlay, onPause }: Props) {
+export default function Network3D({ graph, result, time, playing, theme, selected, onSelect, followKey, onSeek, onPlay, onPause, subscribe, getT }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const scene = useRef<Scene3D | null>(null)
   const fpsRef = useRef<HTMLSpanElement>(null)
@@ -169,8 +171,13 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
   }, [result, graph, gen, ready])
 
   useEffect(() => {
-    scene.current?.setTime(time, playing)
-  }, [time, playing, result, graph, gen, ready])
+    scene.current?.setTime(playing && getT ? getT() : time, playing)
+  }, [time, playing, result, graph, gen, ready, getT])
+
+  useEffect(() => {
+    if (!subscribe || !playing) return
+    return subscribe((t) => scene.current?.setTime(t, true))
+  }, [subscribe, playing, ready])
 
   useEffect(() => {
     const s = scene.current

@@ -8,6 +8,7 @@ import { Kit, THEMES, type Theme } from '../kit'
 import { ease } from '../math'
 import { buildModel, type Built } from './models'
 import { buildFloorText } from '../signage'
+import { Governor } from '../perf'
 import { buildStatusPanel, type Panel } from '../rackgear'
 import { persistentActs, type Act, type ActorDef, type Lesson, type V3 } from './types'
 
@@ -165,6 +166,9 @@ export class Stage {
   private colTmp = new THREE.Color()
   private curCam: [V3, V3] = [[0, 12, 16], [0, 0, 0]]
   private moved = false
+  private gov: Governor
+  private lastW = 0
+  private lastH = 0
   private envTex: THREE.Texture | null = null
   private post: GlPost | null = null
   private motes: THREE.Points | null = null
@@ -178,7 +182,8 @@ export class Stage {
     this.kit = new Kit(this.th)
     this.fixed = new Kit(this.th)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+    this.gov = new Governor(Math.min(2, window.devicePixelRatio || 1))
+    this.renderer.setPixelRatio(this.gov.pr)
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -329,6 +334,8 @@ export class Stage {
 
   resize(w: number, h: number) {
     if (w < 2 || h < 2) return
+    this.lastW = w
+    this.lastH = h
     this.renderer.setSize(w, h, false)
     this.post?.setSize(w, h)
     this.camera.aspect = w / h
@@ -880,6 +887,11 @@ export class Stage {
     const now = performance.now()
     const dt = Math.min(0.05, (now - this.last) / 1000)
     this.last = now
+    const npr = this.gov.tick(dt * 1000)
+    if (npr !== null) {
+      this.renderer.setPixelRatio(npr)
+      this.resize(this.lastW, this.lastH)
+    }
     this.time += dt
     this.update(dt)
     if (this.post) this.post.render()

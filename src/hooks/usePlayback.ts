@@ -6,24 +6,31 @@ export function usePlayback(end: number) {
   const [speed, setSpeed] = useState(1)
   const tRef = useRef(0)
   const endRef = useRef(end)
+  const subs = useRef(new Set<(t: number) => void>())
   endRef.current = end
 
   useEffect(() => {
     if (!playing) return
     let raf = 0
     let last = performance.now()
+    let lastUi = 0
     const tick = (now: number) => {
       const dt = Math.min(64, now - last)
       last = now
       const next = tRef.current + dt * speed
       if (next >= endRef.current) {
         tRef.current = endRef.current
+        for (const f of subs.current) f(endRef.current)
         setT(endRef.current)
         setPlaying(false)
         return
       }
       tRef.current = next
-      setT(next)
+      for (const f of subs.current) f(next)
+      if (now - lastUi >= 33) {
+        lastUi = now
+        setT(next)
+      }
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
@@ -58,5 +65,13 @@ export function usePlayback(end: number) {
     setPlaying(false)
   }, [])
 
-  return { t, playing, speed, setSpeed, seek, play, pause, restart, reset }
+  const subscribe = useCallback((f: (t: number) => void) => {
+    subs.current.add(f)
+    return () => {
+      subs.current.delete(f)
+    }
+  }, [])
+  const getT = useCallback(() => tRef.current, [])
+
+  return { t, playing, speed, setSpeed, seek, play, pause, restart, reset, subscribe, getT }
 }

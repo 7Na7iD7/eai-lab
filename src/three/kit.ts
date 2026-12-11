@@ -49,13 +49,59 @@ export const THEMES: Record<'dark' | 'light', Theme> = {
   },
 }
 
+const SHARED = new Map<string, THREE.CanvasTexture>()
+const SHARED_CAP = 240
+const REAL = new WeakMap<THREE.Texture, () => void>()
+
+class TexCache {
+  constructor(private th: Theme) {}
+
+  private k(key: string): string {
+    return (this.th.dark ? 'd|' : 'l|') + key
+  }
+
+  get(key: string): THREE.CanvasTexture | undefined {
+    const k = this.k(key)
+    const t = SHARED.get(k)
+    if (t) {
+      SHARED.delete(k)
+      SHARED.set(k, t)
+    }
+    return t
+  }
+
+  set(key: string, tex: THREE.CanvasTexture): this {
+    const k = this.k(key)
+    if (!REAL.has(tex)) {
+      REAL.set(tex, tex.dispose.bind(tex))
+      tex.dispose = () => undefined
+    }
+    SHARED.set(k, tex)
+    while (SHARED.size > SHARED_CAP) {
+      const first = SHARED.entries().next().value as [string, THREE.CanvasTexture]
+      SHARED.delete(first[0])
+      REAL.get(first[1])?.()
+    }
+    return this
+  }
+
+  clear(): void {
+    return
+  }
+}
+
+export function sharedTextureCount(): number {
+  return SHARED.size
+}
+
 export class Kit {
   list: { dispose(): void }[] = []
-  cache = new Map<string, THREE.CanvasTexture>()
+  cache: TexCache
   th: Theme
 
   constructor(th: Theme) {
     this.th = th
+    this.cache = new TexCache(th)
   }
 
   m(color: number, o: { emissive?: number; ei?: number; opacity?: number; metal?: number; rough?: number; side?: THREE.Side } = {}): THREE.MeshStandardMaterial {

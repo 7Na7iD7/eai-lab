@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { Governor } from './perf'
 import { buildCable, JACKETS } from './cable'
 import type { TopoKind } from '../engine/topology'
 import { SummaryScene } from './topoSummary'
@@ -113,6 +114,7 @@ export class Topo3D {
   private esbDots: THREE.Mesh[] = []
   private esbLabels: THREE.Sprite[] = []
   private camBase = { y: 24, z: 22 }
+  private gov: Governor
   private cp = new THREE.Vector3(Number.NaN, 0, 0)
   private orbitOn = false
   private orbitA = 0
@@ -126,7 +128,8 @@ export class Topo3D {
     this.esbKit = new Kit(this.th)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
     this.renderer.setClearColor(0x000000, 0)
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+    this.gov = new Governor(Math.min(2, window.devicePixelRatio || 1))
+    this.renderer.setPixelRatio(this.gov.pr)
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -391,6 +394,11 @@ export class Topo3D {
     const now = performance.now()
     const dt = Math.min(0.05, (now - this.last) / 1000)
     this.last = now
+    const npr = this.gov.tick(dt * 1000)
+    if (npr !== null) {
+      this.renderer.setPixelRatio(npr)
+      this.resize()
+    }
     const t = (now - this.t0) / 1000
     const v = this.view
     const esbOn = v.esb !== null
