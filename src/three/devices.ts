@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { Kind, NodeDef } from '../engine/types'
 import { Badge, Kit, makeLabel } from './kit'
+import { buildBillboard, buildFloorText, buildStreetSign } from './signage'
 import { clamp, levelFromDepth, stackSlot } from './math'
 import { buildChiller, buildContainerDC, buildFiber, buildGenerator, buildRack, buildStatusPanel, buildStorageCabinet, type Gear } from './rackgear'
 import { corrugatedTex, facadeTex, palette, panelTex, type Palette } from './materials'
@@ -19,6 +20,22 @@ export const KIND_COLOR: Record<Kind, number> = {
   idem: 0x4cc9f0,
   breaker: 0xf4a261,
   dlq: 0xff4d5e,
+}
+
+export const KIND_CODE: Record<Kind, string> = {
+  source: 'SRC',
+  system: 'SYS',
+  queue: 'MQ',
+  topic: 'PUB',
+  router: 'RTR',
+  splitter: 'SPL',
+  aggregator: 'AGG',
+  translator: 'XLT',
+  enricher: 'ENR',
+  filter: 'FLT',
+  idem: 'IDM',
+  breaker: 'CB',
+  dlq: 'DLQ',
 }
 
 export const KIND_FA: Record<Kind, string> = {
@@ -703,6 +720,17 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
   label.position.set(0, top + (badge ? 1.5 : 0.95), 0)
   group.add(label)
 
+  const code = KIND_CODE[def.kind]
+  const bb = buildBillboard(kit, def.label, sub, code, accent)
+  bb.group.position.set(0, 0, 3.15)
+  group.add(bb.group)
+  const ft = buildFloorText(kit, def.label, code, accent)
+  ft.position.set(0, 0.045, 4.55)
+  group.add(ft)
+  const sg = buildStreetSign(kit, def.label, sub)
+  sg.position.set(-3.1, 0, 3.4)
+  group.add(sg)
+
   const smokeGeo = kit.g(new THREE.SphereGeometry(0.28, 10, 8))
   const smokeMat = kit.b(th.dark ? 0x59606b : 0x3c4450, 0.55)
   const puffs: THREE.Mesh[] = []
@@ -767,6 +795,7 @@ export function buildNode(def: NodeDef, kit: Kit, quality: number): NodeVis {
       sel.scale.setScalar(1 + Math.sin(c.t * 4) * 0.03)
       selMat.opacity = mark > 1 ? 0.95 : 0.5
     }
+    bb.update(c.night, c.down > 0)
     anim(c)
     for (const g of gears) g.update(c.t, c.act, c.down > 0)
   }

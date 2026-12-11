@@ -7,12 +7,29 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { Kit, THEMES, type Theme } from '../kit'
 import { ease } from '../math'
 import { buildModel, type Built } from './models'
+import { buildFloorText } from '../signage'
+import { buildStatusPanel, type Panel } from '../rackgear'
 import { persistentActs, type Act, type ActorDef, type Lesson, type V3 } from './types'
 
 const FONT = 'Vazirmatn, Tahoma, "Segoe UI", sans-serif'
 const RED = new THREE.Color(0xff4d5e)
 const GRAY = new THREE.Color(0x5a6675)
 const TRAIL = 360
+const MODEL_CODE: Record<string, string> = {
+  client: 'CLT',
+  server: 'SRV',
+  db: 'DB',
+  cloud: 'CLD',
+  router: 'RTR',
+  stub: 'STB',
+  orb: 'ORB',
+  socket: 'SKT',
+  file: 'DOC',
+  queue: 'MQ',
+  building: 'BLD',
+  person: 'USR',
+  door: 'GW',
+}
 
 interface Meter {
   back: THREE.Mesh
@@ -29,6 +46,7 @@ interface ActorRt {
   tag: THREE.Sprite | null
   meter: Meter | null
   glowT: number
+  panel: Panel | null
   glowC: THREE.Color
   dimmed: boolean
   failed: boolean
@@ -325,7 +343,72 @@ export class Stage {
     this.lesson = l
     for (const d of l.actors) this.addActor(d)
     for (const k of l.links) this.addLink(k.a, k.b, k.color, k.dash ?? false)
+    if (!['hospital', 'saga', 'cascade'].includes(l.id)) this.addTray(l)
     this.setCam(l.cam, true)
+  }
+
+  private addTray(l: Lesson) {
+    const xs = l.actors.filter((d) => d.model !== 'layer').map((d) => d.at[0])
+    const zs = l.actors.filter((d) => d.model !== 'layer').map((d) => d.at[2])
+    if (!xs.length) return
+    const x0 = Math.min(...xs) - 3
+    const x1 = Math.max(...xs) + 3
+    const z = Math.min(...zs) - 4.2
+    const len = x1 - x0
+    const y = 4.2
+    const steel = this.kit.m(0x8b97a3, { metal: 0.9, rough: 0.35 })
+    const dark = this.kit.m(0x3a444e, { metal: 0.7, rough: 0.5 })
+    const g = new THREE.Group()
+    const rail = this.kit.g(new THREE.BoxGeometry(len, 0.07, 0.04))
+    for (const dz of [-0.28, 0.28]) {
+      const r = new THREE.Mesh(rail, steel)
+      r.position.set((x0 + x1) / 2, y, z + dz)
+      g.add(r)
+      const lip = new THREE.Mesh(this.kit.g(new THREE.BoxGeometry(len, 0.1, 0.012)), steel)
+      lip.position.set((x0 + x1) / 2, y + 0.04, z + dz)
+      g.add(lip)
+    }
+    const rungs = Math.floor(len / 0.5)
+    const rung = new THREE.InstancedMesh(this.kit.g(new THREE.BoxGeometry(0.035, 0.025, 0.56)), dark, rungs)
+    const o = new THREE.Object3D()
+    for (let i = 0; i < rungs; i++) {
+      o.position.set(x0 + 0.25 + i * 0.5, y - 0.02, z)
+      o.updateMatrix()
+      rung.setMatrixAt(i, o.matrix)
+    }
+    g.add(rung)
+    const rod = this.kit.g(new THREE.CylinderGeometry(0.012, 0.012, 2.4, 6))
+    for (let x = x0 + 1; x < x1; x += 3.2)
+      for (const dz of [-0.28, 0.28]) {
+        const r = new THREE.Mesh(rod, dark)
+        r.position.set(x, y + 1.2, z + dz)
+        g.add(r)
+      }
+    const cols = [0xe0b400, 0x1aa6b4, 0x2c5fb8, 0xe56f1f]
+    cols.forEach((c, i) => {
+      const cb = new THREE.Mesh(this.kit.g(new THREE.CylinderGeometry(0.035, 0.035, len - 0.4, 10)), this.kit.m(c, { rough: 0.45, metal: 0.05 }))
+      cb.rotation.z = Math.PI / 2
+      cb.position.set((x0 + x1) / 2, y + 0.04, z - 0.18 + i * 0.12)
+      g.add(cb)
+    })
+    const sign = new THREE.Mesh(this.kit.g(new THREE.PlaneGeometry(2.4, 0.4)), this.kit.b(0xffffff))
+    const cv = document.createElement('canvas')
+    cv.width = 512
+    cv.height = 84
+    const c2 = cv.getContext('2d')!
+    c2.fillStyle = '#e8c23a'
+    c2.fillRect(0, 0, 512, 84)
+    c2.fillStyle = '#111'
+    c2.font = '800 40px Consolas, "DejaVu Sans Mono", monospace'
+    c2.textAlign = 'center'
+    c2.textBaseline = 'middle'
+    c2.fillText('CABLE TRAY  A-' + l.id.slice(0, 4).toUpperCase(), 256, 44)
+    const tx = this.kit.t(new THREE.CanvasTexture(cv))
+    tx.colorSpace = THREE.SRGBColorSpace
+    ;(sign.material as THREE.MeshBasicMaterial).map = tx
+    sign.position.set(x0 + 3, y - 0.45, z + 0.31)
+    g.add(sign)
+    this.holder.add(g)
   }
 
   private clear() {
@@ -379,11 +462,39 @@ export class Stage {
       tag: null,
       meter: null,
       glowT: 0,
+      panel: null,
       glowC: new THREE.Color(built.accent),
       dimmed: false,
       failed: false,
       hidden: !!d.hidden,
       ring: 0,
+    }
+    if (!isLayer) {
+      const sc = d.scale ?? 1
+      const code = MODEL_CODE[d.model] ?? 'EAI'
+      const ft = buildFloorText(this.kit, d.label, code, built.accent)
+      ft.scale.setScalar(0.5)
+      ft.position.set(d.at[0], d.at[1] + 0.03, d.at[2] + (d.model === 'queue' ? 2.6 : 2.2) * sc)
+      this.holder.add(ft)
+      built.group.userData.floorText = ft
+      if (['server', 'db', 'router', 'queue', 'orb', 'stub', 'building'].includes(d.model)) {
+        const kiosk = new THREE.Group()
+        const poleMat = this.kit.m(0x59636e, { metal: 0.85, rough: 0.35 })
+        const pole = new THREE.Mesh(this.kit.g(new THREE.CylinderGeometry(0.035, 0.045, 0.85, 10)), poleMat)
+        pole.position.y = 0.42
+        pole.castShadow = true
+        const foot = new THREE.Mesh(this.kit.g(new THREE.CylinderGeometry(0.17, 0.2, 0.04, 20)), poleMat)
+        foot.position.y = 0.02
+        const panel = buildStatusPanel(this.kit, d.label, built.accent, 0.9, 0.52)
+        panel.mesh.position.set(0, 1.02, 0.04)
+        panel.mesh.rotation.x = -0.18
+        kiosk.add(pole, foot, panel.mesh)
+        kiosk.position.set(d.at[0] + 1.75 * sc, d.at[1], d.at[2] + 1.35 * sc)
+        kiosk.rotation.y = -0.35
+        this.holder.add(kiosk)
+        rt.panel = panel
+        built.group.userData.kiosk = kiosk
+      }
     }
     this.actors.set(d.id, rt)
     this.setVisible(rt)
@@ -428,6 +539,9 @@ export class Stage {
     a.built.group.visible = v
     a.label.visible = v
     if (a.tag) a.tag.visible = v
+    const ud = a.built.group.userData
+    if (ud.floorText) ud.floorText.visible = v
+    if (ud.kiosk) ud.kiosk.visible = v
     if (a.meter) {
       a.meter.back.visible = v
       a.meter.bar.visible = v
@@ -853,6 +967,7 @@ export class Stage {
         m.emissiveIntensity = b.ei
       }
     }
+    if (a.panel) a.panel.set(this.time, a.glowT > 0 ? 0.45 + 0.5 * a.glowT : 0.12 + 0.05 * Math.sin(this.time * 0.8), a.glowT > 0 ? Math.round(a.glowT * 6) : 0, a.failed)
     if (a.failed && a.def.model !== 'layer') a.built.group.position.x = a.def.at[0] + Math.sin(this.time * 40) * 0.03
     else a.built.group.position.x = a.def.at[0]
     if (a.meter) {

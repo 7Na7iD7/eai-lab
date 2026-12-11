@@ -394,8 +394,8 @@ export class Topo3D {
     this.sum.update(t, dt, this.mx)
     const cam = this.camera
     cam.position.x += ((esbOn ? this.mx * 1.2 : this.mx * 4) - cam.position.x) * 0.04
-    const ty = esbOn ? this.camBase.y * 0.58 : sumOn ? this.camBase.y * 0.8 : this.camBase.y
-    const tz = esbOn ? this.camBase.z * 0.9 : sumOn ? this.camBase.z * 1.0 : this.camBase.z
+    const ty = esbOn ? this.camBase.y * 0.56 : sumOn ? this.camBase.y * 0.8 : this.camBase.y
+    const tz = esbOn ? this.camBase.z * 0.84 : sumOn ? this.camBase.z * 1.0 : this.camBase.z
     cam.position.y += (ty - cam.position.y) * 0.06
     cam.position.z += (tz - cam.position.z) * 0.06
     const tl = esbOn ? 2 : sumOn ? 0.6 : 0

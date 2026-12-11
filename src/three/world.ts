@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { Traffic, type Seg } from './traffic'
+import { Drones, Rain } from './weather'
 import { Kit } from './kit'
 import { asphaltTex, grassTex, plazaTex } from './materials'
 
@@ -84,6 +85,16 @@ export class World {
   private cloudMat: THREE.MeshBasicMaterial[] = []
   private root = new THREE.Group()
   private traffic = new Traffic()
+  private rain = new Rain()
+  private drones = new Drones()
+  private rainT = 0
+  private rainTarget = 0
+  private flash = 0
+  private flashClock = 6
+  private clock = 0
+  private baseSunI = 1
+  private baseHemiI = 1
+  private baseFar = 260
   private pmrem: THREE.PMREMGenerator | null
   private envTarget: THREE.WebGLRenderTarget | null = null
   private lastEnvHour = -99
@@ -141,7 +152,7 @@ export class World {
     this.ground.position.y = -0.04
     this.ground.receiveShadow = true
     this.root.add(this.ground)
-    this.root.add(this.traffic.group)
+    this.root.add(this.traffic.group, this.rain.group, this.drones.group)
 
     this.plaza = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: plazaTex(this.kit), roughness: 0.78, metalness: 0.02 }))
     this.plaza.rotation.x = -Math.PI / 2
@@ -220,7 +231,7 @@ export class World {
     if (!pts.length) {
       minx = maxx = minz = maxz = 0
     }
-    const pad = 9
+    const pad = 14
     const w = maxx - minx + pad * 2
     const d = maxz - minz + pad * 2
     const cx = (minx + maxx) / 2
@@ -229,7 +240,7 @@ export class World {
     this.plaza.scale.set(w, d, 1)
     this.plaza.position.set(cx, 0.005, cz)
     const pt = this.plaza.material as THREE.MeshStandardMaterial
-    if (pt.map) pt.map.repeat.set(Math.max(1, w / 8), Math.max(1, d / 8))
+    if (pt.map) pt.map.repeat.set(Math.max(1, w / 14), Math.max(1, d / 14))
     this.curb.scale.set(w + 1.6, 1, d + 1.6)
     this.curb.position.set(cx, -0.09, cz)
     const sc = this.sun.shadow.camera
@@ -352,15 +363,18 @@ export class World {
     this.sun.position.set(b.cx + az * D * 0.85, el * D, b.cz + D * 0.35)
     this.sun.target.position.set(b.cx, 0, b.cz)
     this.sun.color.copy(s.sun)
-    this.sun.intensity = s.sunI
+    this.baseSunI = s.sunI
+    this.baseHemiI = s.hemiI
+    this.sun.intensity = s.sunI * (1 - 0.55 * this.rainT)
     this.hemi.color.copy(s.hemiSky)
     this.hemi.groundColor.copy(s.hemiGround)
-    this.hemi.intensity = s.hemiI
+    this.hemi.intensity = s.hemiI * (1 - 0.25 * this.rainT)
     const fogC = s.fog
     if (this.scene.fog) {
       ;(this.scene.fog as THREE.Fog).color.copy(fogC)
       ;(this.scene.fog as THREE.Fog).near = 90
-      ;(this.scene.fog as THREE.Fog).far = 260 - s.night * 40
+      this.baseFar = 260 - s.night * 40
+      ;(this.scene.fog as THREE.Fog).far = this.baseFar * (1 - 0.5 * this.rainT)
     }
     this.lampMat.color.setHex(0xfff2c8).multiplyScalar(0.25 + s.night * 1.4)
     this.poolMat.opacity = Math.min(0.85, s.night * 1.1)
@@ -405,8 +419,37 @@ export class World {
     this.traffic.set(segs, quality)
   }
 
+  setRain(on: boolean) {
+    this.rainTarget = on ? 1 : 0
+  }
+
+  get raining(): boolean {
+    return this.rainTarget > 0
+  }
+
   update(dt: number) {
+    this.clock += dt
     this.traffic.update(dt, this.night)
+    const b = this.bounds
+    this.drones.update(this.clock, b.cx, b.cz, Math.max(14, b.r * 0.7), this.night)
+    this.rainT += (this.rainTarget - this.rainT) * Math.min(1, dt * 1.2)
+    if (Math.abs(this.rainT - this.rainTarget) < 0.003) this.rainT = this.rainTarget
+    this.rain.update(dt, this.rainT, b.cx, b.cz, b.r + 12)
+    const wet = this.rainT
+    const pm = this.plaza.material as THREE.MeshStandardMaterial
+    pm.roughness = 0.78 - wet * 0.46
+    pm.metalness = 0.02 + wet * 0.1
+    this.flashClock -= dt
+    if (this.rainTarget > 0 && this.flashClock <= 0) {
+      this.flash = 1
+      this.flashClock = 7 + Math.random() * 10
+    }
+    this.flash = Math.max(0, this.flash - dt * 3.2)
+    const fl = this.flash > 0.5 ? this.flash : this.flash * 0.4
+    this.sun.intensity = this.baseSunI * (1 - 0.55 * wet)
+    this.hemi.intensity = this.baseHemiI * (1 - 0.25 * wet) + fl * 2.6 * wet
+    if (this.scene.fog) (this.scene.fog as THREE.Fog).far = this.baseFar * (1 - 0.5 * wet)
+    for (const m of this.cloudMat) m.opacity = Math.min(0.9, m.opacity + wet * 0.002)
     for (const c of this.clouds) {
       c.position.x += dt * 1.6
       if (c.position.x > 290) c.position.x = -290
@@ -423,6 +466,8 @@ export class World {
     for (const m of this.cloudMat) m.dispose()
     for (const t of this.trees) t.dispose()
     this.traffic.dispose()
+    this.rain.dispose()
+    this.drones.dispose()
     this.kit.disposeAll()
   }
 }

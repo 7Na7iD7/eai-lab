@@ -352,6 +352,12 @@ export class Scene3D {
     this.dirty = true
   }
 
+  setRain(on: boolean) {
+    this.world.setRain(on)
+    this.settle = 20
+    this.dirty = true
+  }
+
   getHour(): number {
     return this.world.hour
   }
@@ -416,6 +422,7 @@ export class Scene3D {
       const vis = buildNode(n, this.kit, 2)
       const p = worldPos(n.x, n.y)
       vis.group.position.set(p.x, 0, p.z)
+      vis.group.scale.setScalar(1.3)
       this.graphGroup.add(vis.group)
       this.nodes.set(n.id, {
         vis,
@@ -491,13 +498,13 @@ export class Scene3D {
     let h = 0
     for (let i = 0; i < e.id.length; i++) h = (h * 31 + e.id.charCodeAt(i)) >>> 0
     const jacket = e.loss > 0 ? JACKETS[5] : e.mode === 'fire' ? JACKETS[2] : JACKETS[h % 2]
-    const rig = buildCable(this.kit, curve, { jacket, radius: 0.11, detail: 2, tracer: mat, poles: true, led: e.loss > 0 ? 0xffb020 : 0x35e07a })
+    const rig = buildCable(this.kit, curve, { jacket, radius: 0.15, detail: 2, label: 'LNK-' + e.id.slice(0, 6).toUpperCase(), tracer: mat, poles: true, led: e.loss > 0 ? 0xffb020 : 0x35e07a })
     this.graphGroup.add(rig.group)
 
     const mid = bezier(cur.a, cur.c, cur.b, 0.55)
     const tan = bezierTangent(cur.a, cur.c, cur.b, 0.55)
     const cone = new THREE.Mesh(
-      this.kit.g(new THREE.ConeGeometry(0.2, 0.45, 8)),
+      this.kit.g(new THREE.ConeGeometry(0.26, 0.58, 8)),
       this.kit.b(e.loss > 0 ? 0xff7a4d : e.mode === 'fire' ? 0xffb020 : this.th.dark ? 0x9fe3ff : 0x2a7fb8),
     )
     cone.position.set(mid.x, mid.y, mid.z)

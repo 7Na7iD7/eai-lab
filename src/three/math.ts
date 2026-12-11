@@ -6,9 +6,9 @@ export interface V3 {
   z: number
 }
 
-export const SCALE = 0.06
+export const SCALE = 0.085
 export const ANCHOR_Y = 0.9
-export const NODE_R = 1.75
+export const NODE_R = 2.5
 
 export function worldPos(x: number, y: number): V3 {
   return { x: (x - 500) * SCALE, y: 0, z: (y - 280) * SCALE }

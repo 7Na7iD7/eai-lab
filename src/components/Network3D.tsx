@@ -97,6 +97,7 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
   const [ready, setReady] = useState(0)
   const [soundOn, setSoundOn] = useState(false)
   const [hour, setHour] = useState(theme === 'dark' ? 21.5 : 13)
+  const [rain, setRain] = useState(false)
   const [vol, setVol] = useState(0.6)
   const [cinema, setCinema] = useState(false)
   const [storyOpen, setStoryOpen] = useState(true)
@@ -223,6 +224,10 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
   useEffect(() => {
     scene.current?.setHour(hour)
   }, [hour, ready, theme])
+
+  useEffect(() => {
+    scene.current?.setRain(rain)
+  }, [rain, ready])
 
   useEffect(() => {
     soundRef.current?.setVolume(vol)
@@ -366,6 +371,9 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
             </button>
           ))}
           <input type="range" min={0} max={24} step={0.25} value={hour} onChange={(e) => setHour(Number(e.target.value))} title="ساعت روز" />
+          <button className={rain ? 'on' : ''} onClick={() => setRain((r) => !r)} title="آب‌وهوا">
+            باران
+          </button>
           <span className="mono n3d-clock">{`${String(Math.floor(hour) % 24).padStart(2, '0')}:${String(Math.round((hour % 1) * 60)).padStart(2, '0')}`}</span>
         </div>
         <button className="n3d-q" onClick={toggleFull} title="F">

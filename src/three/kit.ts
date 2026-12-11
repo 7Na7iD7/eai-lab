@@ -112,7 +112,7 @@ function roundRect(c: CanvasRenderingContext2D, x: number, y: number, w: number,
   c.closePath()
 }
 
-const FONT = 'Vazirmatn, Tahoma, "Segoe UI", sans-serif'
+export const FONT = 'Vazirmatn, Tahoma, "Segoe UI", sans-serif'
 
 export function makeLabel(kit: Kit, text: string, sub: string, accent: string, height = 0.95): THREE.Sprite {
   const key = `${text}|${sub}|${accent}|${kit.th.dark}`
