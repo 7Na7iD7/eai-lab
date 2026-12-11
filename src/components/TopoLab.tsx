@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useFullscreen } from './useFullscreen'
 import { RADAR_AXES, TOPO_FA, radarScores, addCost, adapterCount, compareTopologies, linkCount, type TopoKind, type TopoParams, type TopoResult } from '../engine/topology'
 import { ESB_STAGES, Topo3D, esbStage, type TopoView } from '../three/topo3d'
 
@@ -144,7 +145,10 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
   const [esbPlay, setEsbPlay] = useState(true)
   const [focus, setFocus] = useState<TopoKind | null>(null)
   const [ans, setAns] = useState<Record<number, number>>({})
+  const [orbit, setOrbit] = useState(true)
   const cv = useRef<HTMLCanvasElement>(null)
+  const stageBox = useRef<HTMLDivElement>(null)
+  const { full, toggle: toggleFull } = useFullscreen(stageBox)
   const scene = useRef<Topo3D | null>(null)
 
   const eff = { ...p, n: p.n + fresh }
@@ -185,6 +189,22 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
     }),
     [p, fresh],
   )
+
+  useEffect(() => {
+    scene.current?.setOrbit(orbit)
+  }, [orbit, level, theme])
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return
+      if (e.key.toLowerCase() === 'o' && stageBox.current?.offsetParent) setOrbit((v) => !v)
+      if (full && e.key === 'ArrowLeft') setLevel((l) => Math.min(6, l + 1))
+      if (full && e.key === 'ArrowRight') setLevel((l) => Math.max(1, l - 1))
+    }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [full])
 
   useEffect(() => {
     const c = cv.current
@@ -239,8 +259,51 @@ export default function TopoLab({ theme = 'dark' }: { theme?: 'dark' | 'light' }
       </div>
 
       <div className="topo-main">
-        <div className={`topo-stage ${level === 5 ? 'esb' : ''}`}>
+        <div className={`topo-stage ${level === 5 ? 'esb' : ''}`} ref={stageBox}>
           <canvas ref={cv} className="topo-canvas" />
+          <div className="topo-tools">
+            <button className={orbit ? 'on' : ''} onClick={() => setOrbit((v) => !v)} title="چرخش خودکار دوربین (O)">
+              چرخش
+            </button>
+            <button className={full ? 'on' : ''} onClick={toggleFull} title="تمام‌صفحه (F)">
+              {full ? 'خروج' : 'تمام‌صفحه'}
+            </button>
+          </div>
+          <div className="topo-fs">
+            <div className="topo-fs-head">
+              <i>{level}</i>
+              <div>
+                <b>{LEVELS[level - 1].title}</b>
+                <small>{LEVELS[level - 1].sub}</small>
+              </div>
+            </div>
+            <div className="topo-fs-nav">
+              <button disabled={level <= 1} onClick={() => setLevel(level - 1)}>
+                ‹ قبلی
+              </button>
+              <button disabled={level >= 6} onClick={() => setLevel(level + 1)}>
+                بعدی ›
+              </button>
+            </div>
+            {level <= 4 ? (
+              <label>
+                تعداد سیستم‌ها: <b className="mono">{p.n}</b>
+                <input type="range" min={2} max={12} step={1} value={p.n} onChange={(e) => setP({ ...p, n: Number(e.target.value) })} />
+              </label>
+            ) : null}
+            {level === 5 ? (
+              <label>
+                <button onClick={() => setEsbPlay((v) => !v)}>{esbPlay ? 'توقف' : 'پخش'}</button>
+                <input type="range" min={0} max={0.999} step={0.001} value={esbT} onChange={(e) => (setEsbPlay(false), setEsbT(Number(e.target.value)))} />
+              </label>
+            ) : null}
+            <div className="topo-fs-keys">
+              <kbd>←</kbd>
+              <kbd>→</kbd> سطح
+              <kbd>O</kbd> چرخش
+              <kbd>F</kbd> خروج
+            </div>
+          </div>
           <div className="topo-titles">
             {KINDS.map((k) => (
               <button key={k} className={focus === k ? 'on' : ''} style={{ color: COL[k], borderColor: focus === k ? COL[k] : 'transparent' }} onClick={() => setFocus(focus === k ? null : k)}>

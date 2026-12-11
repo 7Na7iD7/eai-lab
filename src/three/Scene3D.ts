@@ -561,9 +561,18 @@ export class Scene3D {
     this.sound = s
   }
 
+  private orbit = false
+
+  setOrbit(on: boolean) {
+    this.orbit = on
+    this.controls.autoRotate = on || this.cinema
+    this.controls.autoRotateSpeed = 0.7
+    this.dirty = true
+  }
+
   setCinema(on: boolean) {
     this.cinema = on
-    this.controls.autoRotate = on
+    this.controls.autoRotate = on || this.orbit
     this.controls.autoRotateSpeed = 0.9
     this.dirty = true
   }

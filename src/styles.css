@@ -995,3 +995,126 @@ textarea {
 .topo-stage.esb {
   min-height: 540px;
 }
+
+.topo-tools {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 3;
+}
+.topo-tools button {
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.topo-tools button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.topo-fs {
+  display: none;
+}
+.topo-stage:fullscreen {
+  border: 0;
+  border-radius: 0;
+  min-height: 100vh;
+}
+.topo-stage:fullscreen .topo-fs {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 18px;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 14px;
+  width: min(1100px, 94vw);
+  padding: 10px 18px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  z-index: 3;
+}
+.topo-stage:fullscreen .topo-hud {
+  bottom: 84px;
+}
+.topo-stage:fullscreen .topo-fs label {
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+}
+.topo-stage:fullscreen .topo-fs label input {
+  flex: 1;
+}
+.topo-stage:fullscreen .topo-fs button {
+  flex: 0 0 auto;
+}
+.topo-fs-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.topo-fs-head i {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #04121a;
+  font-style: normal;
+  font-weight: 800;
+}
+.topo-fs-head small {
+  display: block;
+  font-size: 11px;
+  color: var(--mute);
+}
+.topo-fs-nav {
+  display: flex;
+  gap: 8px;
+}
+.topo-fs button {
+  flex: 1;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.topo-fs button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.topo-fs label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.topo-fs-keys {
+  font-size: 11px;
+  color: var(--mute);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.topo-fs-keys kbd {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  font-family: inherit;
+}

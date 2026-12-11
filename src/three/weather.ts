@@ -1,61 +1,156 @@
 import * as THREE from 'three'
 
+const RIPPLE_V = `
+attribute vec3 off;
+attribute float life;
+varying vec2 vUv;
+varying float vLife;
+void main() {
+  vUv = uv;
+  vLife = life;
+  float r = 0.15 + life * 0.85;
+  vec3 p = vec3(position.x * r + off.x, off.y, position.z * r + off.z);
+  gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(p, 1.0);
+}
+`
+const RIPPLE_F = `
+uniform float uOpacity;
+varying vec2 vUv;
+varying float vLife;
+void main() {
+  float d = length(vUv - 0.5) * 2.0;
+  float ring = smoothstep(0.78, 0.9, d) * (1.0 - smoothstep(0.9, 1.0, d));
+  float inner = smoothstep(0.5, 0.62, d) * (1.0 - smoothstep(0.62, 0.74, d)) * 0.45;
+  float a = (ring + inner) * (1.0 - vLife) * uOpacity;
+  if (a < 0.01) discard;
+  gl_FragColor = vec4(0.82, 0.9, 0.97, a);
+}
+`
+
 export class Rain {
   group = new THREE.Group()
   private lines: THREE.LineSegments
   private pos: Float32Array
+  private vel: Float32Array
+  private len: Float32Array
   private n: number
   private mat: THREE.LineBasicMaterial
   private R = 60
+  private ripples: THREE.InstancedMesh
+  private rOff: THREE.InstancedBufferAttribute
+  private rLife: THREE.InstancedBufferAttribute
+  private rMat: THREE.ShaderMaterial
+  private rn = 420
+  private wind = 0
 
-  constructor(n = 2600) {
+  constructor(n = 5200) {
     this.n = n
     this.pos = new Float32Array(n * 6)
-    for (let i = 0; i < n; i++) this.respawn(i, true)
+    this.vel = new Float32Array(n)
+    this.len = new Float32Array(n)
+    const col = new Float32Array(n * 6)
+    for (let i = 0; i < n; i++) {
+      const near = Math.random()
+      this.vel[i] = 38 + near * 26
+      this.len[i] = 0.9 + near * 1.6
+      const c = 0.45 + Math.random() * 0.55
+      for (let k = 0; k < 2; k++) {
+        const f = k === 0 ? c : c * 0.25
+        col[i * 6 + k * 3] = f
+        col[i * 6 + k * 3 + 1] = f
+        col[i * 6 + k * 3 + 2] = f
+      }
+      this.respawn(i, true)
+    }
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
-    this.mat = new THREE.LineBasicMaterial({ color: 0xc4d6e6, transparent: true, opacity: 0, depthWrite: false, fog: false })
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    this.mat = new THREE.LineBasicMaterial({ color: 0xcfe0ee, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, fog: false })
     this.lines = new THREE.LineSegments(g, this.mat)
     this.lines.frustumCulled = false
     this.lines.renderOrder = 5
     this.group.add(this.lines)
+
+    const pg = new THREE.PlaneGeometry(0.9, 0.9)
+    pg.rotateX(-Math.PI / 2)
+    const ig = new THREE.InstancedBufferGeometry()
+    ig.index = pg.index
+    ig.setAttribute('position', pg.attributes.position)
+    ig.setAttribute('uv', pg.attributes.uv)
+    this.rOff = new THREE.InstancedBufferAttribute(new Float32Array(this.rn * 3), 3)
+    this.rLife = new THREE.InstancedBufferAttribute(new Float32Array(this.rn), 1)
+    for (let i = 0; i < this.rn; i++) {
+      this.rLife.array[i] = Math.random()
+      this.reRipple(i)
+    }
+    ig.setAttribute('off', this.rOff)
+    ig.setAttribute('life', this.rLife)
+    ig.instanceCount = this.rn
+    this.rMat = new THREE.ShaderMaterial({ vertexShader: RIPPLE_V, fragmentShader: RIPPLE_F, uniforms: { uOpacity: { value: 0 } }, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 })
+    this.ripples = new THREE.InstancedMesh(ig as unknown as THREE.BufferGeometry, this.rMat, 1) as THREE.InstancedMesh
+    this.ripples.frustumCulled = false
+    this.ripples.renderOrder = 4
+    this.group.add(this.ripples)
     this.group.visible = false
+  }
+
+  private reRipple(i: number) {
+    const a = this.rOff.array as Float32Array
+    a[i * 3] = (Math.random() - 0.5) * this.R * 1.6
+    a[i * 3 + 1] = 0.04
+    a[i * 3 + 2] = (Math.random() - 0.5) * this.R * 1.6
   }
 
   private respawn(i: number, anywhere: boolean) {
     const x = (Math.random() - 0.5) * this.R * 2
     const z = (Math.random() - 0.5) * this.R * 2
-    const y = anywhere ? Math.random() * 44 : 44 + Math.random() * 6
+    const y = anywhere ? Math.random() * 46 : 40 + Math.random() * 8
     const k = i * 6
+    const L = this.len[i]
     this.pos[k] = x
     this.pos[k + 1] = y
     this.pos[k + 2] = z
-    this.pos[k + 3] = x - 0.12
-    this.pos[k + 4] = y + 1.5
+    this.pos[k + 3] = x - this.wind * 0.05 * L
+    this.pos[k + 4] = y + L
     this.pos[k + 5] = z
   }
 
-  update(dt: number, level: number, cx: number, cz: number, R: number) {
+  update(dt: number, level: number, cx: number, cz: number, R: number, t = 0) {
     this.group.visible = level > 0.02
     if (!this.group.visible) return
     this.R = Math.max(40, R)
     this.group.position.set(cx, 0, cz)
-    this.mat.opacity = 0.42 * level
-    const v = 46 * dt
+    this.mat.opacity = 0.5 * level
+    this.rMat.uniforms.uOpacity.value = 0.55 * level
+    this.wind = 3 + Math.sin(t * 0.37) * 1.6 + Math.sin(t * 1.3) * 0.5
     for (let i = 0; i < this.n; i++) {
       const k = i * 6
+      const v = this.vel[i] * dt
+      const dx = this.wind * 0.05 * v
+      this.pos[k] -= dx
+      this.pos[k + 3] -= dx
       this.pos[k + 1] -= v
       this.pos[k + 4] -= v
-      this.pos[k] -= 0.05 * v
-      this.pos[k + 3] -= 0.05 * v
       if (this.pos[k + 1] < 0) this.respawn(i, false)
     }
     ;(this.lines.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true
+    const lf = this.rLife.array as Float32Array
+    for (let i = 0; i < this.rn; i++) {
+      lf[i] += dt * 1.7
+      if (lf[i] >= 1) {
+        lf[i] = 0
+        this.reRipple(i)
+        this.rOff.needsUpdate = true
+      }
+    }
+    this.rLife.needsUpdate = true
   }
 
   dispose() {
     this.lines.geometry.dispose()
+    this.ripples.geometry.dispose()
     this.mat.dispose()
+    this.rMat.dispose()
   }
 }
 

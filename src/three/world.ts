@@ -434,7 +434,7 @@ export class World {
     this.drones.update(this.clock, b.cx, b.cz, Math.max(14, b.r * 0.7), this.night)
     this.rainT += (this.rainTarget - this.rainT) * Math.min(1, dt * 1.2)
     if (Math.abs(this.rainT - this.rainTarget) < 0.003) this.rainT = this.rainTarget
-    this.rain.update(dt, this.rainT, b.cx, b.cz, b.r + 12)
+    this.rain.update(dt, this.rainT, b.cx, b.cz, b.r + 12, this.clock)
     const wet = this.rainT
     const pm = this.plaza.material as THREE.MeshStandardMaterial
     pm.roughness = 0.78 - wet * 0.46

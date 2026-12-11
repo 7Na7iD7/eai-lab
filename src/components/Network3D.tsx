@@ -98,6 +98,7 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
   const [soundOn, setSoundOn] = useState(false)
   const [hour, setHour] = useState(theme === 'dark' ? 21.5 : 13)
   const [rain, setRain] = useState(false)
+  const [orbit, setOrbit] = useState(true)
   const [vol, setVol] = useState(0.6)
   const [cinema, setCinema] = useState(false)
   const [storyOpen, setStoryOpen] = useState(true)
@@ -230,6 +231,10 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
   }, [rain, ready])
 
   useEffect(() => {
+    scene.current?.setOrbit(orbit && playing)
+  }, [orbit, playing, ready])
+
+  useEffect(() => {
     soundRef.current?.setVolume(vol)
   }, [vol])
 
@@ -259,6 +264,9 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
       if (e.key === 'c' || e.key === 'C') setCinema((v) => !v)
       if (e.key === 'm' || e.key === 'M') setSoundOn((v) => !v)
       if (e.key === 'f' || e.key === 'F') toggleFull()
+      if (e.key === 'o' || e.key === 'O') setOrbit((v) => !v)
+      if (e.key === 'r' || e.key === 'R') setRain((v) => !v)
+      if (e.key === 'h' || e.key === 'H') setHour((h) => HOURS.find(([x]) => x > h + 0.5)?.[0] ?? HOURS[0][0])
     }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
@@ -371,7 +379,10 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
             </button>
           ))}
           <input type="range" min={0} max={24} step={0.25} value={hour} onChange={(e) => setHour(Number(e.target.value))} title="ساعت روز" />
-          <button className={rain ? 'on' : ''} onClick={() => setRain((r) => !r)} title="آب‌وهوا">
+          <button className={orbit ? 'on' : ''} onClick={() => setOrbit((v) => !v)} title="چرخش خودکار دوربین هنگام اجرا (O)">
+            چرخش
+          </button>
+          <button className={rain ? 'on' : ''} onClick={() => setRain((r) => !r)} title="باران (R)">
             باران
           </button>
           <span className="mono n3d-clock">{`${String(Math.floor(hour) % 24).padStart(2, '0')}:${String(Math.round((hour % 1) * 60)).padStart(2, '0')}`}</span>

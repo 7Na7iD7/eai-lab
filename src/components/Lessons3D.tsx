@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LESSONS, lessonById } from '../three/lessons/data'
 import { lessonDuration } from '../three/lessons/types'
 import { Stage } from '../three/lessons/stage'
+import { useFullscreen } from './useFullscreen'
 import './lessons.css'
 
 const PATHS: Record<string, string> = {
@@ -12,6 +13,8 @@ const PATHS: Record<string, string> = {
   again: 'M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z',
   cam: 'M4 7h3l2-2h6l2 2h3v12H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   book: 'M4 5c3-1 6-1 8 1 2-2 5-2 8-1v13c-3-1-6-1-8 1-2-2-5-2-8-1z',
+  orbit: 'M12 4a8 8 0 1 0 8 8h-2a6 6 0 1 1-6-6V9l4-4-4-4z',
+  full: 'M5 5h5v2H7v3H5zM14 5h5v5h-2V7h-3zM5 14h2v3h3v2H5zM17 14h2v5h-5v-2h3z',
   replay: 'M12 6V3L8 7l4 4V8a4 4 0 1 1-4 4H6a6 6 0 1 0 6-6z',
 }
 
@@ -38,9 +41,11 @@ export default function Lessons3D({ theme }: { theme: 'dark' | 'light' }) {
   const [idx, setIdx] = useState(0)
   const [playing, setPlaying] = useState(true)
   const [ready, setReady] = useState(false)
+  const [orbit, setOrbit] = useState(true)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Stage | null>(null)
+  const { full, toggle: toggleFull } = useFullscreen(boxRef)
   const lesson = useMemo(() => lessonById(lid), [lid])
   const step = lesson.steps[Math.min(idx, lesson.steps.length - 1)]
   const last = lesson.steps.length - 1
@@ -126,6 +131,20 @@ export default function Lessons3D({ theme }: { theme: 'dark' | 'light' }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [idx, go])
 
+  useEffect(() => {
+    stageRef.current?.setOrbit(orbit && playing)
+  }, [orbit, playing, ready, lid])
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return
+      if (e.key.toLowerCase() === 'o' && boxRef.current?.offsetParent) setOrbit((v) => !v)
+    }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [])
+
   const pick = (id: string) => {
     setLid(id)
     setPlaying(true)
@@ -166,6 +185,28 @@ export default function Lessons3D({ theme }: { theme: 'dark' | 'light' }) {
             <button onClick={() => stageRef.current?.goto(idx, true)} title="پخش دوباره‌ی همین گام">
               <Ic n="again" />
             </button>
+            <button className={orbit ? 'sel' : ''} onClick={() => setOrbit((v) => !v)} title="چرخش خودکار دوربین هنگام اجرا (O)">
+              <Ic n="orbit" />
+            </button>
+            <button className={full ? 'sel' : ''} onClick={toggleFull} title="تمام‌صفحه (F)">
+              <Ic n="full" />
+            </button>
+          </div>
+          <div className="ls-fs">
+            <div className="ls-fs-title">
+              <i>{LESSONS.findIndex((l) => l.id === lid) + 1}</i>
+              <b>{lesson.title}</b>
+              <span>{lesson.ref}</span>
+            </div>
+            <h4>{step.t}</h4>
+            <p>{step.d}</p>
+            <div className="ls-fs-keys">
+              <kbd>Space</kbd> پخش
+              <kbd>←</kbd>
+              <kbd>→</kbd> گام
+              <kbd>O</kbd> چرخش
+              <kbd>F</kbd> خروج
+            </div>
           </div>
           <div className="ls-dots">
             {lesson.steps.map((s, i) => (

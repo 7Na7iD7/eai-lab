@@ -322,6 +322,11 @@ export class Stage {
     this.raf = requestAnimationFrame(this.loop)
   }
 
+  setOrbit(on: boolean) {
+    this.controls.autoRotate = on
+    this.controls.autoRotateSpeed = 1.1
+  }
+
   resize(w: number, h: number) {
     if (w < 2 || h < 2) return
     this.renderer.setSize(w, h, false)
