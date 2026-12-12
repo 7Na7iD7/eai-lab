@@ -35,6 +35,14 @@ export class GlPost {
     this.composer.addPass(new OutputPass())
   }
 
+  setAO(on: boolean) {
+    if (this.ao) this.ao.enabled = on
+  }
+
+  get aoOn() {
+    return !!this.ao && this.ao.enabled
+  }
+
   set(o: Partial<GlPostOpts>) {
     if (o.strength !== undefined) this.bloom.strength = o.strength
     if (o.radius !== undefined) this.bloom.radius = o.radius

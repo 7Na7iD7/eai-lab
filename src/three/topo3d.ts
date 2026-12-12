@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { Governor } from './perf'
+import { Governor, weakDevice } from './perf'
 import { buildCable, JACKETS } from './cable'
 import type { TopoKind } from '../engine/topology'
 import { SummaryScene } from './topoSummary'
@@ -128,7 +128,7 @@ export class Topo3D {
     this.esbKit = new Kit(this.th)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true })
     this.renderer.setClearColor(0x000000, 0)
-    this.gov = new Governor(Math.min(2, window.devicePixelRatio || 1))
+    this.gov = new Governor(Math.min(weakDevice() ? 1.25 : 1.5, window.devicePixelRatio || 1))
     this.renderer.setPixelRatio(this.gov.pr)
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap

@@ -5,7 +5,7 @@ const FS = `precision highp float;
 uniform vec2 uRes;uniform float uT;uniform vec2 uM;uniform float uDark;uniform float uS;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
-float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<5;i++){s+=a*n(p);p*=2.03;a*=.5;}return s;}
+float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*n(p);p*=2.03;a*=.5;}return s;}
 void main(){
   vec2 uv=(gl_FragCoord.xy-.5*uRes)/uRes.y;
   float t=uT*.06;
@@ -19,10 +19,10 @@ void main(){
   vec2 g=uv*6.+vec2(t*3.,uS*.5);
   vec2 id=floor(g),fr=fract(g);
   float glow=0.;
-  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+  for(int y=0;y<=1;y++)for(int x=0;x<=1;x++){
     vec2 o=vec2(float(x),float(y));
     vec2 c=id+o;
-    vec2 pt=o+.5+.36*sin(uT*.5+6.2831*vec2(h(c),h(c+3.1)));
+    vec2 pt=o+.35+.3*sin(uT*.5+6.2831*vec2(h(c),h(c+3.1)));
     float d=length(pt-fr);
     glow+=exp(-d*16.)*(.5+.5*sin(uT*1.4+h(c)*20.));
   }
@@ -36,15 +36,22 @@ void main(){
 }`
 
 export default function HeroShader({ dark, scroll }: { dark: boolean; scroll: React.MutableRefObject<number> }) {
-  const ref = useRef<HTMLCanvasElement>(null)
+  const host = useRef<HTMLDivElement>(null)
   const darkRef = useRef(dark)
   darkRef.current = dark
 
   useEffect(() => {
-    const c = ref.current
-    if (!c) return
+    const hostEl = host.current
+    if (!hostEl) return
+    const c = document.createElement('canvas')
+    c.className = 'hero-canvas'
+    c.setAttribute('aria-hidden', 'true')
+    hostEl.appendChild(c)
     const gl = c.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'low-power' })
-    if (!gl) return
+    if (!gl) {
+      c.remove()
+      return
+    }
     const mk = (type: number, src: string) => {
       const s = gl.createShader(type)!
       gl.shaderSource(s, src)
@@ -55,7 +62,10 @@ export default function HeroShader({ dark, scroll }: { dark: boolean; scroll: Re
     gl.attachShader(pr, mk(gl.VERTEX_SHADER, VS))
     gl.attachShader(pr, mk(gl.FRAGMENT_SHADER, FS))
     gl.linkProgram(pr)
-    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) {
+      c.remove()
+      return
+    }
     gl.useProgram(pr)
     const buf = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, buf)
@@ -78,7 +88,7 @@ export default function HeroShader({ dark, scroll }: { dark: boolean; scroll: Re
     const t0 = performance.now()
     let dk = darkRef.current ? 1 : 0
     const fit = () => {
-      const scale = Math.min(window.devicePixelRatio || 1, 1) * 0.55
+      const scale = 0.42
       w = Math.max(2, Math.floor(c.clientWidth * scale))
       h = Math.max(2, Math.floor(c.clientHeight * scale))
       c.width = w
@@ -96,9 +106,11 @@ export default function HeroShader({ dark, scroll }: { dark: boolean; scroll: Re
       gl.uniform1f(uS, scroll.current)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     }
+    let last = 0
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop)
-      if (!visible) return
+      if (!visible || document.hidden || now - last < 33) return
+      last = now
       draw(now)
     }
     fit()
@@ -122,8 +134,10 @@ export default function HeroShader({ dark, scroll }: { dark: boolean; scroll: Re
       ro.disconnect()
       io.disconnect()
       window.removeEventListener('pointermove', move)
+      gl.getExtension('WEBGL_lose_context')?.loseContext()
+      c.remove()
     }
   }, [scroll])
 
-  return <canvas ref={ref} className="hero-canvas" aria-hidden />
+  return <div ref={host} className="hero-host" />
 }

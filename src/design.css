@@ -11,7 +11,6 @@ body {
     radial-gradient(900px 420px at 85% -8%, color-mix(in srgb, var(--accent2) 14%, transparent), transparent 70%),
     radial-gradient(700px 380px at 8% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%),
     var(--bg);
-  background-attachment: fixed;
 }
 
 .app {
@@ -24,7 +23,7 @@ body {
   border: 1px solid var(--line);
   border-radius: 18px;
   background: color-mix(in srgb, var(--panel) 72%, transparent);
-  backdrop-filter: blur(18px) saturate(1.4);
+  background-color: color-mix(in srgb, var(--panel) 94%, transparent);
   box-shadow: var(--shadow);
   height: 54px;
 }
@@ -189,6 +188,13 @@ body {
   .brand div:last-child {
     display: none;
   }
+}
+
+*,
+*::before,
+*::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

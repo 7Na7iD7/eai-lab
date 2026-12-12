@@ -65,7 +65,7 @@ const MAX_MSG = 1600
 const MAX_DOT = 900
 const MAX_BURST = 300
 const TIER_NAME: Record<Tier, 'low' | 'mid' | 'high'> = { 0: 'low', 1: 'mid', 2: 'high' }
-const TIER_PR = [0.8, 1.25, 2]
+const TIER_PR = [0.8, 1.1, 1.6]
 
 const EDGE_VERT = `
 varying vec2 vUv;
@@ -386,6 +386,7 @@ export class Scene3D {
   private applyTier(t: Tier) {
     this.fx3d?.setQuality(t === 2 ? 1 : t === 1 ? 0.6 : 0.3)
     this.tier = t
+    this.glPost?.setAO(t === 2)
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, TIER_PR[t]))
     this.renderer.setSize(this.canvas.clientWidth || 800, this.canvas.clientHeight || 500, false)
     this.world.setShadows(t === 2 ? 2048 : t === 1 ? 1024 : 512, t > 0)

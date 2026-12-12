@@ -13,6 +13,11 @@
   overflow: hidden;
   isolation: isolate;
 }
+.hero-host {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+}
 .hero-canvas {
   position: absolute;
   inset: 0;

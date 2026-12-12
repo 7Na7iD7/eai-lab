@@ -8,7 +8,7 @@ import { Kit, THEMES, type Theme } from '../kit'
 import { ease } from '../math'
 import { buildModel, type Built } from './models'
 import { buildFloorText } from '../signage'
-import { Governor } from '../perf'
+import { Governor, weakDevice } from '../perf'
 import { buildStatusPanel, type Panel } from '../rackgear'
 import { persistentActs, type Act, type ActorDef, type Lesson, type V3 } from './types'
 
@@ -185,7 +185,7 @@ export class Stage {
     this.kit = new Kit(this.th)
     this.fixed = new Kit(this.th)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-    this.gov = new Governor(Math.min(2, window.devicePixelRatio || 1))
+    this.gov = new Governor(Math.min(weakDevice() ? 1.25 : 1.5, window.devicePixelRatio || 1))
     this.renderer.setPixelRatio(this.gov.pr)
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
@@ -200,6 +200,7 @@ export class Stage {
     this.scene.fog = new THREE.Fog(this.th.fog, 40, 120)
     this.scene.add(this.holder)
     this.post = new GlPost(this.renderer, this.scene, this.camera, { strength: this.th.dark ? 0.55 : 0.18, radius: 0.5, threshold: this.th.dark ? 1.4 : 1.6, ao: { radius: 0.9, intensity: this.th.dark ? 0.85 : 0.7 } })
+    if (weakDevice()) this.post.setAO(false)
     this.scene.add(new THREE.HemisphereLight(this.th.dark ? 0xb4cbe6 : 0xffffff, this.th.dark ? 0x26354a : 0xb9c5d1, this.th.dark ? 1.5 : 1.1))
     this.sun = new THREE.DirectionalLight(0xffffff, this.th.dark ? 2.1 : 1.9)
     this.sun.position.set(14, 26, 16)
@@ -924,6 +925,7 @@ export class Stage {
       this.renderer.setPixelRatio(npr)
       this.resize(this.lastW, this.lastH)
     }
+    if (this.post && this.gov.starved && this.post.aoOn) this.post.setAO(false)
     this.time += dt
     this.update(dt)
     if (this.post) this.post.render()

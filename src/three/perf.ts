@@ -1,3 +1,8 @@
+export function weakDevice(): boolean {
+  const n = navigator as Navigator & { deviceMemory?: number }
+  return (n.hardwareConcurrency || 8) <= 4 || (n.deviceMemory ?? 8) <= 4
+}
+
 export class Governor {
   pr: number
   private avg = 16
@@ -11,6 +16,10 @@ export class Governor {
     this.pr = max
   }
 
+  get starved() {
+    return this.pr <= this.min && this.avg > 30
+  }
+
   tick(dtMs: number): number | null {
     if (dtMs > 250) return null
     this.avg += (dtMs - this.avg) * 0.08
@@ -19,7 +28,7 @@ export class Governor {
       this.cool--
       return null
     }
-    if (this.n < 40) return null
+    if (this.n < 24) return null
     this.n = 0
     if (this.avg > 26 && this.pr > this.min) {
       this.pr = Math.max(this.min, +(this.pr - 0.25).toFixed(2))
