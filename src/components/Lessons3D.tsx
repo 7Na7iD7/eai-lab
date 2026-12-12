@@ -3,6 +3,7 @@ import { LESSONS, lessonById } from '../three/lessons/data'
 import { lessonDuration } from '../three/lessons/types'
 import { Stage } from '../three/lessons/stage'
 import { useFullscreen } from './useFullscreen'
+import { markSeen } from '../lib/progress'
 import './lessons.css'
 
 const PATHS: Record<string, string> = {
@@ -13,6 +14,7 @@ const PATHS: Record<string, string> = {
   again: 'M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z',
   cam: 'M4 7h3l2-2h6l2 2h3v12H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   book: 'M4 5c3-1 6-1 8 1 2-2 5-2 8-1v13c-3-1-6-1-8 1-2-2-5-2-8-1z',
+  smart: 'M12 2l2.2 6.3L21 10l-5.4 3.8L17 21l-5-3.6L7 21l1.4-7.2L3 10l6.8-1.7z',
   orbit: 'M12 4a8 8 0 1 0 8 8h-2a6 6 0 1 1-6-6V9l4-4-4-4z',
   full: 'M5 5h5v2H7v3H5zM14 5h5v5h-2V7h-3zM5 14h2v3h3v2H5zM17 14h2v5h-5v-2h3z',
   replay: 'M12 6V3L8 7l4 4V8a4 4 0 1 1-4 4H6a6 6 0 1 0 6-6z',
@@ -42,10 +44,14 @@ export default function Lessons3D({ theme }: { theme: 'dark' | 'light' }) {
   const [playing, setPlaying] = useState(true)
   const [ready, setReady] = useState(false)
   const [orbit, setOrbit] = useState(true)
+  const [smart, setSmart] = useState(true)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Stage | null>(null)
   const { full, toggle: toggleFull } = useFullscreen(boxRef)
+  useEffect(() => {
+    markSeen('lessons', lid)
+  }, [lid])
   const lesson = useMemo(() => lessonById(lid), [lid])
   const step = lesson.steps[Math.min(idx, lesson.steps.length - 1)]
   const last = lesson.steps.length - 1
@@ -136,6 +142,10 @@ export default function Lessons3D({ theme }: { theme: 'dark' | 'light' }) {
   }, [orbit, playing, ready, lid])
 
   useEffect(() => {
+    stageRef.current?.setSmart(smart)
+  }, [smart, ready, lid])
+
+  useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return
@@ -184,6 +194,9 @@ export default function Lessons3D({ theme }: { theme: 'dark' | 'light' }) {
             </button>
             <button onClick={() => stageRef.current?.goto(idx, true)} title="پخش دوباره‌ی همین گام">
               <Ic n="again" />
+            </button>
+            <button className={smart ? 'sel' : ''} onClick={() => setSmart((v) => !v)} title="دوربین هوشمند: همراه پیام می‌رود">
+              <Ic n="smart" />
             </button>
             <button className={orbit ? 'sel' : ''} onClick={() => setOrbit((v) => !v)} title="چرخش خودکار دوربین هنگام اجرا (O)">
               <Ic n="orbit" />

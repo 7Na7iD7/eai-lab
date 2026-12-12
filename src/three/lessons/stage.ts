@@ -166,6 +166,9 @@ export class Stage {
   private colTmp = new THREE.Color()
   private curCam: [V3, V3] = [[0, 12, 16], [0, 0, 0]]
   private moved = false
+  private smartOn = true
+  private smartDisp = new THREE.Vector3()
+  private smartFocus = new THREE.Vector3()
   private gov: Governor
   private lastW = 0
   private lastH = 0
@@ -325,6 +328,34 @@ export class Stage {
     }
     this.loop = this.loop.bind(this)
     this.raf = requestAnimationFrame(this.loop)
+  }
+
+  setSmart(on: boolean) {
+    if (!on && this.smartDisp.lengthSq() > 0) {
+      this.camera.position.sub(this.smartDisp)
+      this.controls.target.sub(this.smartDisp)
+      this.smartDisp.set(0, 0, 0)
+    }
+    this.smartOn = on
+  }
+
+  private smartStep(dt: number) {
+    let n = 0
+    this.smartFocus.set(0, 0, 0)
+    for (const p of this.packets) {
+      if (p.t <= 0 || p.t >= 1) continue
+      this.smartFocus.add(p.obj.position)
+      n++
+    }
+    const want = new THREE.Vector3()
+    if (n > 0) want.copy(this.smartFocus).multiplyScalar(1 / n).sub(this.camB.l).multiplyScalar(0.55)
+    want.y = 0
+    const k = 1 - Math.exp(-dt * 1.8)
+    const next = this.smartDisp.clone().lerp(want, k)
+    const d = next.clone().sub(this.smartDisp)
+    this.camera.position.add(d)
+    this.controls.target.add(d)
+    this.smartDisp.copy(next)
   }
 
   setOrbit(on: boolean) {
@@ -563,6 +594,7 @@ export class Stage {
   private setCam(c: [V3, V3], instant: boolean) {
     this.curCam = c
     this.moved = false
+    this.smartDisp.set(0, 0, 0)
     const l = new THREE.Vector3(...c[1])
     const off = new THREE.Vector3(...c[0]).sub(l)
     let fit = Math.max(1, Math.min(1.5, 1.5 / this.camera.aspect))
@@ -905,6 +937,7 @@ export class Stage {
       this.camera.position.lerpVectors(this.camA.p, this.camB.p, e)
       this.controls.target.lerpVectors(this.camA.l, this.camB.l, e)
     }
+    if (this.smartOn && !this.moved && this.camT >= 1) this.smartStep(dt)
     this.controls.update()
     const k = Math.max(0.85, Math.min(1.7, this.camera.position.distanceTo(this.controls.target) / 24))
     for (const a of this.actors.values()) {

@@ -5,12 +5,14 @@ import { SCENARIOS, scenarioById } from './engine/scenarios'
 import { clone } from './engine/util'
 import type { Action, Tab } from './engine/assistant'
 import { usePlayback } from './hooks/usePlayback'
+import { markSeen, readLast, readSeen, writeLast } from './lib/progress'
 import Canvas, { type Sel } from './components/Canvas'
 import Inspector from './components/Inspector'
 import Insights from './components/Insights'
 import Timeline from './components/Timeline'
 import Palette from './components/Palette'
 
+const Home = lazy(() => import('./components/Home'))
 const loadCity = () => import('./components/Network3D')
 const loadTopo = () => import('./components/TopoLab')
 const loadLessons = () => import('./components/Lessons3D')
@@ -20,6 +22,7 @@ const Lessons3D = lazy(loadLessons)
 const PRELOAD: Record<string, () => Promise<unknown>> = { city: loadCity, topo: loadTopo, lessons: loadLessons }
 
 const TABS: [Tab, string][] = [
+  ['home', 'خانه'],
   ['studio', 'استودیو'],
   ['city', 'شهر سه‌بعدی'],
   ['topo', 'مقایسه‌ی معماری'],
@@ -42,7 +45,9 @@ export default function App() {
   const [graph, setGraph] = useState<Graph>(() => clone(first.graph))
   const [faults, setFaults] = useState<Fault[]>(first.faults)
   const [seed, setSeed] = useState(first.seed)
-  const [tab, setTab] = useState<Tab>('studio')
+  const [tab, setTab] = useState<Tab>('home')
+  const [seen, setSeen] = useState(readSeen)
+  const lastRef = useRef(readLast())
   const [sel, setSel] = useState<Sel>(null)
   const [follow, setFollow] = useState<string | null>(null)
   const [theme, setTheme] = useState<'dark' | 'light'>(initialTheme)
@@ -194,6 +199,14 @@ export default function App() {
   const sc = scenarioById(sid)
   const showSide = tab === 'studio' || tab === 'city'
 
+  useEffect(() => {
+    if (tab === 'studio' || tab === 'city') {
+      markSeen('scenarios', sid)
+      setSeen(readSeen())
+    }
+    if (tab !== 'home') writeLast({ tab, sid, lesson: (() => { try { return localStorage.getItem('eai-lesson') } catch { return null } })() })
+  }, [tab, sid])
+
   return (
     <div className="app">
       <header className="top">
@@ -255,6 +268,21 @@ export default function App() {
 
         <section className="center">
           <div className="stage" style={tab === 'studio' || tab === 'city' ? undefined : { background: 'var(--bg)' }}>
+            {tab === 'home' && (
+              <Suspense fallback={<div className="pad">در حال بارگذاری…</div>}>
+                <Home
+                  theme={theme}
+                  onTab={setTab}
+                  onScenario={(id) => {
+                    load(id)
+                    setTab('studio')
+                  }}
+                  onLesson={openLesson}
+                  seen={seen}
+                  last={lastRef.current}
+                />
+              </Suspense>
+            )}
             {tab === 'studio' && (
               <Canvas
                 graph={graph}

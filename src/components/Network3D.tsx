@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Graph, RunResult } from '../engine/types'
-import { Scene3D, type Quality, type ViewName } from '../three/Scene3D'
+import { Scene3D, type Quality, type SmartStyle, type ViewName } from '../three/Scene3D'
 import { sampleIndex } from '../three/math'
 import type { Fx } from '../three/gpu'
 import { Sound } from '../three/sound'
@@ -24,6 +24,7 @@ interface Props {
 }
 
 const VIEWS: [ViewName, string][] = [
+  ['smart', 'هوشمند'],
   ['overview', 'کلی'],
   ['top', 'از بالا'],
   ['follow', 'دنبال پیام'],
@@ -88,7 +89,8 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
   const fpsRef = useRef<HTMLSpanElement>(null)
   const selectRef = useRef(onSelect)
   const [ok] = useState(webglOk)
-  const [view, setView] = useState<ViewName>('overview')
+  const [view, setView] = useState<ViewName>('smart')
+  const [smartStyle, setSmartStyle] = useState<SmartStyle>('mid')
   const [quality, setQuality] = useState<Quality>('auto')
   const [err, setErr] = useState<string | null>(null)
   const [gen, setGen] = useState(0)
@@ -303,6 +305,10 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
     if (v === 'node') s.focusNode(selected)
   }
 
+  useEffect(() => {
+    scene.current?.setSmartStyle(smartStyle)
+  }, [smartStyle, ready])
+
   const cycleQuality = () => setQuality((q) => QUALITY[(QUALITY.indexOf(q) + 1) % QUALITY.length])
 
   const card = useMemo(() => {
@@ -365,6 +371,15 @@ export default function Network3D({ graph, result, time, playing, theme, selecte
         <button className="n3d-q" onClick={cycleQuality}>
           کیفیت: {QLABEL[quality]}
         </button>
+        {view === 'smart' && (
+          <div className="n3d-seg" title="فاصله‌ی دوربین هوشمند">
+            {([['close', 'نزدیک'], ['mid', 'متوسط'], ['wide', 'دور']] as [SmartStyle, string][]).map(([k, l]) => (
+              <button key={k} className={smartStyle === k ? 'on' : ''} onClick={() => setSmartStyle(k)}>
+                {l}
+              </button>
+            ))}
+          </div>
+        )}
         <button className={`n3d-q ${cinema ? 'hot' : ''}`} onClick={startCinema} title="C">
           {cinema ? 'توقف سینما' : 'حالت سینما'}
         </button>

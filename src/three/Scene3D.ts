@@ -32,7 +32,11 @@ import {
   type V3,
 } from './math'
 
-export type ViewName = 'overview' | 'top' | 'follow' | 'node'
+export type ViewName = 'overview' | 'top' | 'follow' | 'node' | 'smart'
+export type SmartStyle = 'close' | 'mid' | 'wide'
+
+const CUE_W: Record<string, number> = { down: 5, lost: 4, dlq: 4, refused: 3, retry: 2.2, dup: 2, nack: 2, up: 2.2, deliver: 0.7, ack: 0.3 }
+const SMART_D: Record<SmartStyle, number> = { close: 9, mid: 15, wide: 24 }
 export type Quality = 'high' | 'mid' | 'low' | 'auto'
 type Tier = 0 | 1 | 2
 
@@ -128,7 +132,14 @@ export class Scene3D {
   private playing = false
   private animT = 0
   private dirty = true
-  private view: ViewName = 'overview'
+  private view: ViewName = 'smart'
+  private smartStyle: SmartStyle = 'mid'
+  private smartHold = 0
+  private smartTarget = new THREE.Vector3()
+  private smartDist = 15
+  private smartAz = 0.9
+  private smartInit = false
+  private smartInfo = ''
   private focusId: string | null = null
   private picked: string | null = null
   private hover: string | null = null
@@ -253,6 +264,7 @@ export class Scene3D {
   private onControlStart = () => {
     this.tween = null
     this.followOn = false
+    this.smartHold = performance.now() + 5000
     this.dirty = true
   }
 
@@ -695,10 +707,86 @@ export class Scene3D {
     this.dirty = true
   }
 
+  setSmartStyle(s: SmartStyle) {
+    this.smartStyle = s
+    this.smartHold = 0
+    this.dirty = true
+  }
+
+  getSmartInfo(): string {
+    return this.smartInfo
+  }
+
+  private directorStep(dt: number) {
+    const t = this.t
+    const win = cuesBetween(this.cues, t - 500, t + 1600)
+    let sx = 0
+    let sz = 0
+    let sw = 0
+    const pts: { x: number; z: number; w: number }[] = []
+    let top = ''
+    let topW = 0
+    for (const c of win) {
+      const n = this.nodes.get(c.node)
+      if (!n) continue
+      const dtc = c.t - t
+      const fall = dtc < 0 ? Math.exp(dtc / 350) : 1 / (1 + dtc / 700)
+      const w = (CUE_W[c.kind] ?? 0.5) * fall
+      pts.push({ x: n.pos.x, z: n.pos.z, w })
+      sx += n.pos.x * w
+      sz += n.pos.z * w
+      sw += w
+      if (w > topW) {
+        topW = w
+        top = c.kind
+      }
+    }
+    const base = this.fitView('overview')
+    let tx = base.l.x
+    let tz = base.l.z
+    let spread = 0
+    if (sw > 0.01) {
+      tx = sx / sw
+      tz = sz / sw
+      for (const p of pts) spread = Math.max(spread, Math.hypot(p.x - tx, p.z - tz))
+    } else {
+      const next = this.cues.find((c) => c.t > t && this.nodes.has(c.node))
+      if (next) {
+        const n = this.nodes.get(next.node)!
+        tx = tx * 0.4 + n.pos.x * 0.6
+        tz = tz * 0.4 + n.pos.z * 0.6
+      }
+    }
+    this.smartInfo = top
+    const want = SMART_D[this.smartStyle] + Math.min(14, spread * 0.9)
+    const k = 1 - Math.exp(-dt * 1.6)
+    if (!this.smartInit) {
+      this.smartTarget.copy(this.controls.target)
+      this.smartDist = this.camera.position.distanceTo(this.controls.target)
+      const off = this.camera.position.clone().sub(this.controls.target)
+      this.smartAz = Math.atan2(off.x, off.z)
+      this.smartInit = true
+    }
+    this.smartTarget.x += (tx - this.smartTarget.x) * k
+    this.smartTarget.z += (tz - this.smartTarget.z) * k
+    this.smartTarget.y += (1.4 - this.smartTarget.y) * k
+    this.smartDist += (want - this.smartDist) * k
+    this.smartAz += dt * 0.05
+    const el = 0.62
+    const horiz = Math.cos(el) * this.smartDist
+    this.controls.target.copy(this.smartTarget)
+    this.camera.position.set(this.smartTarget.x + Math.sin(this.smartAz) * horiz, this.smartTarget.y + Math.sin(el) * this.smartDist, this.smartTarget.z + Math.cos(this.smartAz) * horiz)
+  }
+
   setView(v: ViewName) {
     this.view = v
     this.followOn = false
-    if (v === 'overview' || v === 'top') {
+    this.smartInit = false
+    if (v === 'smart') {
+      this.smartHold = 0
+      const f = this.fitView('overview')
+      this.startTween(f.p, f.l, 0.9)
+    } else if (v === 'overview' || v === 'top') {
       const f = this.fitView(v)
       this.startTween(f.p, f.l, 0.9)
     } else if (v === 'node') {
@@ -752,6 +840,10 @@ export class Scene3D {
         this.camera.position.add(delta)
         moved = true
       }
+    }
+    if (this.view === 'smart' && this.playing && !this.tween && now > this.smartHold) {
+      this.directorStep(dt)
+      moved = true
     }
     if (this.controls.update()) moved = true
     if (this.dirty) this.settle = this.post ? 45 : 0

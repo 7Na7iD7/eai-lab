@@ -6,6 +6,7 @@ import '@fontsource/vazirmatn/800.css'
 import '@fontsource/jetbrains-mono/400.css'
 import '@fontsource/jetbrains-mono/700.css'
 import './styles.css'
+import './design.css'
 import App from './App'
 import Boundary from './components/Boundary'
 

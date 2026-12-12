@@ -1,7 +1,7 @@
 import type { Graph } from './types'
 import { SCENARIOS } from './scenarios'
 
-export type Tab = 'studio' | 'city' | 'topo' | 'lessons'
+export type Tab = 'home' | 'studio' | 'city' | 'topo' | 'lessons'
 
 export type Action =
   | { type: 'scenario'; id: string }
