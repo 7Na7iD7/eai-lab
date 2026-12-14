@@ -111,7 +111,10 @@ export default function Insights({ result, findings, onFix, onSeek }: Props) {
                   <tr key={n.id}>
                     <td>
                       {n.label}
-                      <div style={{ fontSize: 10, color: 'var(--mute)' }}>{KIND_FA[n.kind]}{n.kind === 'system' ? ` · ${Math.round(s.util * 100)}٪` : ''}</div>
+                      <div style={{ fontSize: 10, color: 'var(--mute)' }}>
+                        {KIND_FA[n.kind]}
+                        {n.kind === 'system' ? ` · ${Math.round(s.util * 100)}٪` : ''}
+                      </div>
                     </td>
                     <td className="num">{s.received}</td>
                     <td className="num">{s.processed}</td>

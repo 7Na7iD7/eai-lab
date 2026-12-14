@@ -1,0 +1,136 @@
+:root {
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 20px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --grad: linear-gradient(110deg, var(--accent), var(--accent2));
+}
+
+body {
+  background: radial-gradient(
+      900px 420px at 85% -8%,
+      color-mix(in srgb, var(--accent2) 14%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(700px 380px at 8% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%),
+    var(--bg);
+}
+
+.app {
+  grid-template-rows: 62px 1fr;
+}
+
+.top {
+  margin: 8px 10px 0;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  background-color: color-mix(in srgb, var(--panel) 94%, transparent);
+  box-shadow: var(--shadow);
+  height: 54px;
+}
+
+.brand .logo {
+  background: var(--grad);
+  color: #04121a;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.tabs {
+  position: relative;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg2) 80%, transparent);
+  padding: 3px;
+}
+
+.tab {
+  position: relative;
+  padding: 7px 15px;
+  border-radius: 11px;
+  transition:
+    color 0.2s,
+    background 0.25s var(--ease),
+    transform 0.15s;
+}
+
+.tab:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--panel2) 80%, transparent);
+}
+
+.tab.on {
+  color: #04121a;
+  background: var(--grad);
+  box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.tab:active {
+  transform: scale(0.96);
+}
+
+.btn {
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--panel2) 85%, transparent);
+}
+
+.btn:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.btn.pri {
+  background: var(--grad);
+  color: #04121a;
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.main {
+  gap: 10px;
+  padding: 10px;
+}
+
+.panel {
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 0 color-mix(in srgb, #fff 4%, transparent) inset;
+  transition: border-color 0.25s;
+}
+
+.panel:hover {
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+}
+
+.ph {
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.stage,
+.center {
+  border-radius: var(--r-lg);
+}
+
+.scn {
+  border-radius: var(--r-md);
+  transition:
+    transform 0.2s var(--ease),
+    border-color 0.2s,
+    background 0.2s;
+}
+
+.scn:hover {
+  transform: translateX(-3px);
+}
+
+.scn.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel2));
+}
+
+.pad {
+  animation: fadeIn 0.4s both;
+}

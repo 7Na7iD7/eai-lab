@@ -1,6 +1,16 @@
 import type { Fault, Graph, LogEvent, RunResult } from '../engine/types'
 
-export type CueKind = 'deliver' | 'lost' | 'dup' | 'refused' | 'ack' | 'nack' | 'down' | 'up' | 'dlq' | 'retry'
+export type CueKind =
+  | 'deliver'
+  | 'lost'
+  | 'dup'
+  | 'refused'
+  | 'ack'
+  | 'nack'
+  | 'down'
+  | 'up'
+  | 'dlq'
+  | 'retry'
 
 export interface Cue {
   t: number
@@ -22,7 +32,8 @@ export function buildCues(r: RunResult): Cue[] {
       continue
     }
     if (h.status === 'lost') out.push({ t: h.t1, kind: 'lost', node: h.to, from: h.from, key: h.key })
-    else if (h.status === 'refused') out.push({ t: h.t1, kind: 'refused', node: h.to, from: h.from, key: h.key })
+    else if (h.status === 'refused')
+      out.push({ t: h.t1, kind: 'refused', node: h.to, from: h.from, key: h.key })
     else if (h.status === 'dup') out.push({ t: h.t1, kind: 'dup', node: h.to, from: h.from, key: h.key })
     else out.push({ t: h.t1, kind: 'deliver', node: h.to, from: h.from, key: h.key })
     if (h.attempt > 1) out.push({ t: h.t0, kind: 'retry', node: h.from, key: h.key })
@@ -71,7 +82,8 @@ function labelOf(g: Graph, id: string | undefined): string {
 
 function faultText(f: Fault, g: Graph): string {
   const who = labelOf(g, f.node)
-  if (f.kind === 'down') return `${who} از کار می‌افتد. پیام‌هایی که به آن می‌رسند یا منتظر می‌مانند یا گم می‌شوند.`
+  if (f.kind === 'down')
+    return `${who} از کار می‌افتد. پیام‌هایی که به آن می‌رسند یا منتظر می‌مانند یا گم می‌شوند.`
   if (f.kind === 'restart') return `${who} ناگهان راه‌اندازی مجدد می‌شود و حافظه‌ی ناپایدارش پاک می‌شود.`
   if (f.kind === 'slow') return `${who} کند می‌شود و صف جلوی آن بزرگ می‌شود.`
   return `لینک دچار خطای تصادفی می‌شود.`

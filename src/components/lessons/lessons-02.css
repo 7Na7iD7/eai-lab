@@ -1,0 +1,139 @@
+.ls-ctl button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ls-dots {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 7px;
+}
+
+.ls-dots button {
+  width: 22px;
+  height: 6px;
+  border-radius: 4px;
+  border: 0;
+  padding: 0;
+  background: var(--line);
+  cursor: pointer;
+}
+
+.ls-dots button.done {
+  background: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.ls-dots button.on {
+  background: var(--accent);
+  width: 34px;
+}
+
+.ls-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.ls-blurb {
+  margin: 4px 0 8px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--mute);
+}
+
+.ls-ref {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--accent2);
+}
+
+.ls-ref.small {
+  margin-top: 8px;
+  color: var(--mute);
+}
+
+.ls-now h3 {
+  color: var(--accent);
+}
+
+.ls-now p {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.95;
+}
+
+.ls-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ls-steps button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: right;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--mute);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ls-steps button i {
+  flex: 0 0 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--panel2);
+}
+
+.ls-steps button.on {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--ink);
+}
+
+.ls-steps button.on i {
+  background: var(--accent);
+  color: #04121a;
+}
+
+.ls-facts {
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  font-size: 12.5px;
+  line-height: 2;
+  color: var(--mute);
+}
+
+@media (max-width: 980px) {
+  .ls-main {
+    grid-template-columns: 1fr;
+  }
+  .ls-stage {
+    min-height: 56vh;
+  }
+}
+
+.ls-ctl button.sel {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent);
+}
+
+.ls-fs {
+  display: none;
+}

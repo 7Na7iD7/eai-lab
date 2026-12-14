@@ -1,0 +1,131 @@
+:root {
+  --bg: #070b12;
+  --bg2: #0b121c;
+  --panel: #0f1824;
+  --panel2: #142132;
+  --line: #1f3149;
+  --ink: #e6eef8;
+  --mute: #7f93ab;
+  --accent: #38e1c6;
+  --accent2: #5aa9ff;
+  --danger: #ff4d5e;
+  --warn: #ffb020;
+  --good: #4fe39a;
+  --grid: rgba(120, 160, 210, 0.07);
+  --glow: 0 0 24px rgba(56, 225, 198, 0.18);
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --bg: #eef3f8;
+  --bg2: #e3ebf3;
+  --panel: #ffffff;
+  --panel2: #f1f5fa;
+  --line: #cfdae7;
+  --ink: #102033;
+  --mute: #5c7086;
+  --accent: #0aa58f;
+  --accent2: #2a74d6;
+  --danger: #d62f43;
+  --warn: #c27c00;
+  --good: #14935a;
+  --grid: rgba(30, 60, 100, 0.07);
+  --glow: 0 0 24px rgba(10, 165, 143, 0.15);
+  --shadow: 0 8px 24px rgba(30, 60, 100, 0.14);
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: 'Vazirmatn', system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.app {
+  height: 100%;
+  display: grid;
+  grid-template-rows: 54px 1fr;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 14px;
+  background: linear-gradient(180deg, var(--panel), var(--bg2));
+  border-bottom: 1px solid var(--line);
+  z-index: 5;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 800;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.brand .logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 30% 25%, var(--accent), var(--accent2));
+  color: #04121a;
+  box-shadow: var(--glow);
+  font-weight: 900;
+}
+
+.brand small {
+  display: block;
+  font-weight: 500;
+  font-size: 10.5px;
+  color: var(--mute);
+  line-height: 1.1;
+}

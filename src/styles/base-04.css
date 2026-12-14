@@ -1,0 +1,136 @@
+.find.warn {
+  border-right-color: var(--warn);
+}
+
+.find.good {
+  border-right-color: var(--good);
+}
+
+.find.info {
+  border-right-color: var(--accent2);
+}
+
+.find h4 {
+  margin: 0 0 2px;
+  font-size: 12.5px;
+}
+
+.find p {
+  margin: 0 0 6px;
+  color: var(--mute);
+  font-size: 12px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 1fr 120px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.field label {
+  color: var(--mute);
+  font-size: 12px;
+}
+
+.field input[type='number'],
+.field input[type='text'],
+.field select {
+  width: 100%;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px 7px;
+  direction: ltr;
+  text-align: left;
+}
+
+.field input:focus,
+.field select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.field input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.sw {
+  position: relative;
+  width: 38px;
+  height: 20px;
+  border-radius: 20px;
+  background: var(--line);
+  cursor: pointer;
+  border: 0;
+  justify-self: end;
+}
+
+.sw::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+}
+
+.sw.on {
+  background: var(--accent);
+}
+
+.sw.on::after {
+  transform: translateX(-18px);
+}
+
+.logl {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.logr {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 6px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.logr:hover {
+  background: var(--panel2);
+}
+
+.logr .t {
+  color: var(--mute);
+  direction: ltr;
+  text-align: left;
+}
+
+.logr.bad {
+  color: var(--danger);
+}
+
+.logr.warn {
+  color: var(--warn);
+}
+
+.logr.good {
+  color: var(--good);
+}
+
+.transport {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}

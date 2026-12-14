@@ -1,0 +1,134 @@
+.stats b {
+  display: block;
+  font-size: clamp(30px, 4vw, 48px);
+  font-weight: 800;
+  background: linear-gradient(100deg, var(--accent), var(--accent2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.stats span {
+  font-size: 12px;
+  color: var(--mute);
+}
+
+.sec-h {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: end;
+  justify-content: space-between;
+  margin-bottom: 22px;
+}
+
+.sec h2 {
+  margin: 0 0 6px;
+  font-size: clamp(24px, 3vw, 36px);
+  font-weight: 800;
+}
+
+.sec-h p {
+  margin: 0;
+  color: var(--mute);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chips button {
+  padding: 7px 15px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--mute);
+  font: inherit;
+  cursor: pointer;
+  transition: all 0.18s;
+}
+
+.chips button:hover {
+  color: var(--ink);
+  border-color: var(--accent2);
+}
+
+.chips button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #04121a;
+  font-weight: 700;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(262px, 1fr));
+  gap: 16px;
+}
+
+.lib {
+  --mx: 50%;
+  --my: 50%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  text-align: start;
+  padding: 0;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    transform 0.25s cubic-bezier(0.2, 0.7, 0.2, 1),
+    border-color 0.25s,
+    box-shadow 0.25s;
+  animation: rise 0.6s both;
+}
+
+.lib::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s;
+  background: radial-gradient(
+    260px circle at var(--mx) var(--my),
+    color-mix(in srgb, var(--accent) 16%, transparent),
+    transparent 70%
+  );
+}
+
+.lib:hover {
+  transform: translateY(-5px);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  box-shadow:
+    0 18px 40px -14px rgba(0, 0, 0, 0.55),
+    var(--glow);
+}
+
+.lib:hover::after {
+  opacity: 1;
+}
+
+.lib-thumb {
+  position: relative;
+  aspect-ratio: 2 / 1;
+  background: linear-gradient(160deg, var(--panel2), var(--bg2));
+  border-bottom: 1px solid var(--line);
+}
+
+.thumb {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.thumb .tl {
+  animation: dash 3s linear infinite;
+}

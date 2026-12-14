@@ -35,7 +35,13 @@ void main(){
   gl_FragColor=vec4(col,1.);
 }`
 
-export default function HeroShader({ dark, scroll }: { dark: boolean; scroll: React.MutableRefObject<number> }) {
+export default function HeroShader({
+  dark,
+  scroll,
+}: {
+  dark: boolean
+  scroll: React.MutableRefObject<number>
+}) {
   const host = useRef<HTMLDivElement>(null)
   const darkRef = useRef(dark)
   darkRef.current = dark

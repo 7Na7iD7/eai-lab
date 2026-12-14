@@ -15,7 +15,10 @@ const LAST = 'eai-last'
 export function readSeen(): Seen {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? '{}')
-    return { scenarios: Array.isArray(v.scenarios) ? v.scenarios : [], lessons: Array.isArray(v.lessons) ? v.lessons : [] }
+    return {
+      scenarios: Array.isArray(v.scenarios) ? v.scenarios : [],
+      lessons: Array.isArray(v.lessons) ? v.lessons : [],
+    }
   } catch {
     return { scenarios: [], lessons: [] }
   }

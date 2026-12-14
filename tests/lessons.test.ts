@@ -47,7 +47,10 @@ describe('lessons', () => {
   })
 
   it('validation catches broken data', () => {
-    const bad = { ...lessonById('cs'), steps: [{ t: 'x', d: 'y', acts: [{ k: 'glow' as const, id: 'ghost' }] }] }
+    const bad = {
+      ...lessonById('cs'),
+      steps: [{ t: 'x', d: 'y', acts: [{ k: 'glow' as const, id: 'ghost' }] }],
+    }
     expect(validateLesson(bad).length).toBeGreaterThan(0)
   })
 })

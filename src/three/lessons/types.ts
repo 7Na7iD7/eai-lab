@@ -39,7 +39,16 @@ export interface LinkDef {
 }
 
 export type Act =
-  | { k: 'send'; path: string[]; label?: string; color?: number; lostAt?: number; dur?: number; delay?: number; shape?: 'sphere' | 'box' | 'env' }
+  | {
+      k: 'send'
+      path: string[]
+      label?: string
+      color?: number
+      lostAt?: number
+      dur?: number
+      delay?: number
+      shape?: 'sphere' | 'box' | 'env'
+    }
   | { k: 'glow'; id: string; color?: number }
   | { k: 'dim'; id: string }
   | { k: 'wake'; id: string }
@@ -76,7 +85,8 @@ export const PERSIST: Act['k'][] = ['dim', 'wake', 'show', 'hide', 'fail', 'heal
 
 export function persistentActs(l: Lesson, upTo: number): Act[] {
   const out: Act[] = []
-  for (let i = 0; i < upTo && i < l.steps.length; i++) for (const a of l.steps[i].acts) if (PERSIST.includes(a.k)) out.push(a)
+  for (let i = 0; i < upTo && i < l.steps.length; i++)
+    for (const a of l.steps[i].acts) if (PERSIST.includes(a.k)) out.push(a)
   return out
 }
 
@@ -88,7 +98,8 @@ export function validateLesson(l: Lesson): string[] {
   const errs: string[] = []
   const ids = actorIds(l)
   if (ids.size !== l.actors.length) errs.push(`${l.id}: duplicate actor id`)
-  for (const k of l.links) if (!ids.has(k.a) || !ids.has(k.b)) errs.push(`${l.id}: link ${k.a}-${k.b} refers to unknown actor`)
+  for (const k of l.links)
+    if (!ids.has(k.a) || !ids.has(k.b)) errs.push(`${l.id}: link ${k.a}-${k.b} refers to unknown actor`)
   l.steps.forEach((s, i) => {
     if (!s.t || !s.d) errs.push(`${l.id}#${i}: empty text`)
     for (const a of s.acts) {

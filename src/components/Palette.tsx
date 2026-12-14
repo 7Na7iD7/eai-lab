@@ -48,7 +48,11 @@ export default function Palette({ graph, onClose, onActions }: Props) {
             if (e.key === 'Escape') onClose()
           }}
         />
-        {reply && <div className="reply" style={{ whiteSpace: 'pre-line' }}>{reply}</div>}
+        {reply && (
+          <div className="reply" style={{ whiteSpace: 'pre-line' }}>
+            {reply}
+          </div>
+        )}
         <div className="hints">
           {HINTS.map((h) => (
             <button key={h} className="chip" onClick={() => submit(h)}>

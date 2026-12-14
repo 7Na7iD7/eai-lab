@@ -1,0 +1,138 @@
+.topo-titles button {
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+  backdrop-filter: blur(6px);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 6px 8px;
+  font: inherit;
+  font-weight: 800;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.topo-titles small {
+  display: block;
+  font-weight: 400;
+  font-size: 10.5px;
+  color: var(--mute);
+  margin-top: 2px;
+}
+
+.topo-hud {
+  position: absolute;
+  inset: auto 8px 8px 8px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  pointer-events: none;
+}
+
+.topo-hud div {
+  text-align: center;
+  background: color-mix(in srgb, var(--panel) 80%, transparent);
+  backdrop-filter: blur(6px);
+  border-radius: 10px;
+  padding: 6px;
+}
+
+.topo-hud b {
+  display: block;
+  font-size: 24px;
+  line-height: 1.1;
+}
+
+.topo-hud span {
+  font-size: 11px;
+  color: var(--mute);
+}
+
+.topo-side .note {
+  color: var(--mute);
+  font-size: 12px;
+  margin-top: 8px;
+  line-height: 1.8;
+}
+
+.ubar {
+  display: grid;
+  grid-template-columns: 110px 1fr 86px;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  margin: 8px 0;
+}
+
+.ubar > div {
+  height: 9px;
+  background: var(--panel2);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.ubar i {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  transition: width 0.25s;
+}
+
+.ubar em {
+  font-style: normal;
+  color: var(--mute);
+  text-align: left;
+}
+
+.quiz {
+  margin-bottom: 12px;
+  font-size: 12.5px;
+}
+
+.opt {
+  display: block;
+  width: 100%;
+  text-align: right;
+  margin-top: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.opt.right {
+  border-color: var(--good);
+  background: color-mix(in srgb, var(--good) 18%, var(--panel2));
+}
+
+.opt.wrong {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 18%, var(--panel2));
+}
+
+@media (max-width: 900px) {
+  .topo-main {
+    grid-template-columns: 1fr;
+  }
+  .lv-bar {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.esb-steps {
+  display: grid;
+  gap: 5px;
+}
+
+.esb-steps div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  color: var(--mute);
+}
